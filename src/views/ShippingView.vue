@@ -2,6 +2,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { shippingApi, subUsersApi } from '@/api/endpoints'
 import { confirmDialog } from '@/composables/useConfirm'
+import { showToast } from '@/composables/useToast'
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
@@ -10,7 +11,6 @@ const stores      = ref([])
 const subUsers    = ref([])
 const loading     = ref(true)
 const error       = ref('')
-const success     = ref('')
 
 // ── Load data ─────────────────────────────────────────────────────────────────
 
@@ -64,7 +64,7 @@ async function submitAdd() {
   addError.value   = ''
   try {
     await shippingApi.createAccount(addForm.value)
-    success.value = 'Account added. Stores are being synced in the background.'
+    showToast('Account added. Stores are being synced in the background.')
     addModal.value = false
     loadAll()
   } catch (e) {
@@ -101,7 +101,7 @@ async function submitEdit() {
     }
     if (!Object.keys(payload).length) { editModal.value = false; return }
     await shippingApi.updateAccount(editTarget.value.id, payload)
-    success.value   = 'Account credentials updated.'
+    showToast('Account credentials updated.')
     editModal.value = false
     loadAll()
   } catch (e) {
@@ -122,7 +122,7 @@ async function deleteAccount(acc) {
   error.value = ''
   try {
     await shippingApi.deleteAccount(acc.id)
-    success.value = 'Account deleted.'
+    showToast('Account deleted.')
     loadAll()
   } catch {
     error.value = 'Delete failed.'
@@ -138,7 +138,7 @@ async function syncAccount(acc) {
   error.value     = ''
   try {
     await shippingApi.syncAccount(acc.id)
-    success.value = 'Store sync started. Refresh in a moment.'
+    showToast('Store sync started. Refresh in a moment.')
   } catch {
     error.value = 'Sync failed.'
   } finally {
@@ -155,7 +155,7 @@ async function registerWebhooks(acc) {
   error.value        = ''
   try {
     await shippingApi.registerWebhooks(acc.id)
-    success.value = 'Webhooks registered with ShipStation. Order status updates will now arrive in real-time.'
+    showToast('Webhooks registered with ShipStation. Order status updates will now arrive in real-time.')
   } catch (e) {
     error.value = e?.response?.data?.detail ?? 'Webhook registration failed. Make sure SITE_URL is set to a public URL in .env'
   } finally {
@@ -187,7 +187,7 @@ async function saveAssign() {
   error.value         = ''
   try {
     await shippingApi.assignStore(assignStore.value.id, assignSelected.value)
-    success.value     = 'Store assignment saved.'
+    showToast('Store assignment saved.')
     assignModal.value = false
     loadAll()
   } catch {
@@ -206,7 +206,7 @@ async function syncStoreOrders(store) {
   error.value          = ''
   try {
     await shippingApi.syncStore(store.id)
-    success.value = `Order sync started for "${store.name}". Statuses will update in a moment.`
+    showToast(`Order sync started for "${store.name}". Statuses will update in a moment.`)
   } catch {
     error.value = 'Order sync failed.'
   } finally {
@@ -251,7 +251,7 @@ async function syncStoreShipFrom(store) {
     const { data } = await shippingApi.syncStoreShipFrom(store.id)
     const idx = stores.value.findIndex(s => s.id === store.id)
     if (idx !== -1) stores.value[idx] = data
-    success.value = `Ship-from address synced for "${store.name}".`
+    showToast(`Ship-from address synced for "${store.name}".`)
   } catch (e) {
     error.value = e?.response?.data?.detail ?? 'Failed to sync ship-from address.'
   } finally {
@@ -271,8 +271,17 @@ function shipFromAddressLine(store) {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+const subUserFilter = ref('') // '' = all, 'unassigned' = no sub-user, else a sub-user id
+
 function accountStores(accountId) {
-  return stores.value.filter(s => s.shipstation_account_id === accountId)
+  let list = stores.value.filter(s => s.shipstation_account_id === accountId)
+  if (subUserFilter.value === 'unassigned') {
+    list = list.filter(s => !s.assigned_sub_user_ids?.length)
+  } else if (subUserFilter.value) {
+    const id = Number(subUserFilter.value)
+    list = list.filter(s => s.assigned_sub_user_ids?.includes(id))
+  }
+  return list
 }
 </script>
 
@@ -280,15 +289,19 @@ function accountStores(accountId) {
   <div class="space-y-6">
     <div class="flex items-center justify-between">
       <h1 class="text-2xl font-bold">ShipStation Integration</h1>
-      <button @click="openAddModal" class="btn-primary text-sm">+ Add Account</button>
+      <div class="flex items-center gap-2">
+        <select v-model="subUserFilter"
+          class="rounded-lg border border-card-border px-3 py-2 text-sm bg-white text-text-primary">
+          <option value="">All Sub-Users</option>
+          <option value="unassigned">Unassigned</option>
+          <option v-for="su in subUsers" :key="su.id" :value="su.id">{{ su.full_name || su.email }}</option>
+        </select>
+        <button @click="openAddModal" class="btn-primary text-sm">+ Add Account</button>
+      </div>
     </div>
 
     <!-- Feedback -->
     <div v-if="error"   class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{{ error }}</div>
-    <div v-if="success" class="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-700 flex justify-between">
-      {{ success }}
-      <button @click="success = ''" class="text-emerald-500">✕</button>
-    </div>
 
     <div v-if="loading" class="space-y-3">
       <div v-for="i in 2" :key="i" class="card p-4 h-24 animate-pulse bg-gray-100" />
@@ -344,7 +357,7 @@ function accountStores(accountId) {
             Stores ({{ accountStores(acc.id).length }})
           </div>
           <div v-if="!accountStores(acc.id).length" class="text-sm text-text-muted">
-            No stores yet. Click "Sync Stores" to fetch from ShipStation.
+            {{ subUserFilter ? 'No stores match this filter.' : 'No stores yet. Click "Sync Stores" to fetch from ShipStation.' }}
           </div>
           <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div v-for="store in accountStores(acc.id)" :key="store.id"

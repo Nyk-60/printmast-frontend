@@ -43,6 +43,18 @@ const routes = [
         meta: { roles: ['sub_user'] },
       },
       {
+        path: 'product-stats',
+        name: 'product-stats',
+        component: () => import('@/views/ProductStatsView.vue'),
+        meta: { roles: ['sub_user'] },
+      },
+      {
+        path: 'shipping-stats',
+        name: 'shipping-stats',
+        component: () => import('@/views/ShippingStatsView.vue'),
+        meta: { roles: ['sub_user'] },
+      },
+      {
         path: 'finance',
         name: 'finance',
         component: () => import('@/views/FinanceSettingsView.vue'),
@@ -112,6 +124,18 @@ const routes = [
         meta: { roles: ['print_center'] },
       },
       {
+        path: 'pc-product-stats',
+        name: 'pc-product-stats',
+        component: () => import('@/views/PrintCenterProductStatsView.vue'),
+        meta: { roles: ['print_center'] },
+      },
+      {
+        path: 'pc-shipping-stats',
+        name: 'pc-shipping-stats',
+        component: () => import('@/views/PrintCenterShippingStatsView.vue'),
+        meta: { roles: ['print_center'] },
+      },
+      {
         path: 'shipping',
         name: 'shipping',
         component: () => import('@/views/ShippingView.vue'),
@@ -146,6 +170,12 @@ const routes = [
             path: 'options',
             name: 'pc-shipping-options',
             component: () => import('@/views/shipping-settings/OptionsView.vue'),
+            meta: { roles: ['print_center'] },
+          },
+          {
+            path: 'box-rules',
+            name: 'pc-shipping-box-rules',
+            component: () => import('@/views/shipping-settings/BoxRulesView.vue'),
             meta: { roles: ['print_center'] },
           },
         ],

@@ -3,6 +3,7 @@ import { onMounted } from 'vue'
 import { RouterView } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import ConfirmModal from '@/components/ConfirmModal.vue'
+import Toast from '@/components/Toast.vue'
 
 const auth = useAuthStore()
 
@@ -16,4 +17,5 @@ onMounted(async () => {
 <template>
   <RouterView />
   <ConfirmModal />
+  <Toast />
 </template>

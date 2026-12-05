@@ -4,6 +4,7 @@ const TABS = [
   { name: 'pc-shipping-pricing',   label: 'Pricing' },
   { name: 'pc-shipping-providers', label: 'Shipping Providers' },
   { name: 'pc-shipping-options',   label: 'Shipping Options' },
+  { name: 'pc-shipping-box-rules', label: 'Box Rules' },
 ]
 </script>
 

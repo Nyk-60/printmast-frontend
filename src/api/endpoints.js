@@ -114,10 +114,15 @@ export const catalogApi = {
   updateVariant:    (pk, vpk, payload) => api.patch(`/catalog/my-catalog/${pk}/variants/${vpk}/`, payload),
   deleteVariant:    (pk, vpk)          => api.delete(`/catalog/my-catalog/${pk}/variants/${vpk}/`),
 
-  // Variant dimension rules
-  dimRules:         (pk, vpk)             => api.get(`/catalog/my-catalog/${pk}/variants/${vpk}/rules/`),
-  createDimRule:    (pk, vpk, payload)    => api.post(`/catalog/my-catalog/${pk}/variants/${vpk}/rules/`, payload),
-  deleteDimRule:    (pk, vpk, rulePk)     => api.delete(`/catalog/my-catalog/${pk}/variants/${vpk}/rules/${rulePk}/`),
+  // Per-size package dimensions (one entry per product size, shared across colors)
+  sizeDims:         (pk)                  => api.get(`/catalog/my-catalog/${pk}/size-dims/`),
+  createSizeDims:   (pk, payload)         => api.post(`/catalog/my-catalog/${pk}/size-dims/`, payload),
+  updateSizeDims:   (pk, sdPk, payload)   => api.patch(`/catalog/my-catalog/${pk}/size-dims/${sdPk}/`, payload),
+
+  // Size dimension rules (quantity-based overrides)
+  dimRules:         (pk, sdPk)             => api.get(`/catalog/my-catalog/${pk}/size-dims/${sdPk}/rules/`),
+  createDimRule:    (pk, sdPk, payload)    => api.post(`/catalog/my-catalog/${pk}/size-dims/${sdPk}/rules/`, payload),
+  deleteDimRule:    (pk, sdPk, rulePk)     => api.delete(`/catalog/my-catalog/${pk}/size-dims/${sdPk}/rules/${rulePk}/`),
 
   // Print areas
   createPrintArea:  (pk, payload)         => api.post(`/catalog/my-catalog/${pk}/print-areas/`, payload),
@@ -141,6 +146,7 @@ export const catalogApi = {
 
 export const ordersApi = {
   list:            (params)                  => api.get('/orders/', { params }),
+  ids:             (params)                  => api.get('/orders/ids/', { params }),
   tabCounts:       (params)                  => api.get('/orders/tab-counts/', { params }),
   activityLog:     (search)                  => api.get('/orders/activity-log/', { params: { search } }),
   pcUpdateAddress: (id, payload)             => api.patch(`/orders/${id}/pc-address/`, payload),
@@ -149,6 +155,7 @@ export const ordersApi = {
   updateAddress:   (id, payload)             => api.patch(`/orders/${id}/address/`, payload),
   match:           (id, items)               => api.post(`/orders/${id}/match/`, items),
   autoMatch:       (id)                      => api.post(`/orders/${id}/auto-match/`),
+  reapplyShippingSettings: ()                => api.post('/orders/reapply-shipping-settings/'),
   updatePersonalization: (id, itemPk, text) => api.patch(
     `/orders/${id}/items/${itemPk}/personalization/`,
     { personalization: text },
@@ -171,7 +178,15 @@ export const ordersApi = {
     formData,
     { headers: { 'Content-Type': 'multipart/form-data' } },
   ),
+  setDesignFree:   (id, itemPk, value)       => api.patch(
+    `/orders/${id}/items/${itemPk}/design-free/`,
+    { is_design_free: value },
+  ),
   listDesigns:     (id, itemPk)              => api.get(`/orders/${id}/items/${itemPk}/designs/`),
+  getDesignSize:   (id, itemPk, printAreaName) => api.get(
+    `/orders/${id}/items/${itemPk}/design-size/`, { params: { print_area_name: printAreaName } },
+  ),
+  setDesignSize:   (id, itemPk, payload)      => api.patch(`/orders/${id}/items/${itemPk}/design-size/`, payload),
   deleteDesign:        (id, itemPk, designPk)     => api.delete(`/orders/${id}/items/${itemPk}/design/${designPk}/`),
   deleteLibraryDesign: (id, itemPk, skuDesignPk) => api.delete(`/orders/${id}/items/${itemPk}/library-design/${skuDesignPk}/`),
   uploadLabel:     (id, formData)            => api.post(
@@ -185,9 +200,12 @@ export const ordersApi = {
   sendToPrint:     (id)                      => api.post(`/orders/${id}/send-to-print/`),
   recall:          (id)                      => api.post(`/orders/${id}/recall/`),
   cancel:          (id)                      => api.post(`/orders/${id}/cancel/`),
+  voidLabel:       (id)                      => api.post(`/orders/${id}/void-label/`),
+  buyLabel:        (id)                      => api.post(`/orders/${id}/buy-label/`),
   hide:            (id)                      => api.post(`/orders/${id}/hide/`),
   setShippingOverride: (id, payload)         => api.patch(`/orders/${id}/shipping-override/`, payload),
-  setShippingCategory: (id, category)        => api.patch(`/orders/${id}/shipping-category/`, { category }),
+  setShippingCategory: (id, category, extra = {}) => api.patch(`/orders/${id}/shipping-category/`, { category, ...extra }),
+  triggerRateReselect: (id)                  => api.post(`/orders/${id}/trigger-rate-reselect/`),
   updateNotes:         (id, payload)         => api.patch(`/orders/${id}/notes/`, payload),
   resyncShipstation:   (id)                  => api.post(`/orders/${id}/resync-shipstation/`),
   setTag:              (id, tagId)           => api.patch(`/orders/${id}/tag/`, { tag_id: tagId }),
@@ -201,10 +219,10 @@ export const ordersApi = {
   // Product mappings
   mappings:        (params)                  => api.get('/orders/mappings/', { params }),
   mappingCount:    ()                        => api.get('/orders/mappings/count/'),
+  mappingChangeLog: (params)                 => api.get('/orders/mappings/changelog/', { params }),
+  updateMapping:   (pk, data)                => api.patch(`/orders/mappings/${pk}/`, data),
   deleteMapping:   (pk)                      => api.delete(`/orders/mappings/${pk}/`),
-  downloadMappingTemplate:         ()        => api.get('/orders/mappings/template/', { responseType: 'blob' }),
-  generateMappingTemplate:         ()        => api.get('/orders/mappings/generate-template/', { responseType: 'blob' }),
-  exportSavedMappings:             ()        => api.get('/orders/mappings/export/', { responseType: 'blob' }),
+  exportSavedMappings:             (storeId) => api.get('/orders/mappings/export/', { params: { store_id: storeId }, responseType: 'blob' }),
   uploadMappings:  (formData)                => api.post(
     '/orders/mappings/upload/',
     formData,
@@ -217,18 +235,21 @@ export const ordersApi = {
   productionQueue:    (params)               => api.get('/orders/production-queue/', { params }),
   productBreakdown:   (params)               => api.get('/orders/product-breakdown/', { params }),
   productBreakdownPdf: (params)              => api.get('/orders/product-breakdown/pdf/', { params, responseType: 'blob' }),
+  productStats:       (params)               => api.get('/orders/product-stats/', { params }),
 }
 
 // ── Designs ───────────────────────────────────────────────────────────────────
 
 export const designsApi = {
   skuList:      (params)    => api.get('/designs/sku/', { params }),
+  skuGroups:    (params)    => api.get('/designs/sku/groups/', { params }),
   skuCreate:    (formData)  => api.post('/designs/sku/', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
   }),
   skuDetail:    (pk)        => api.get(`/designs/sku/${pk}/`),
   skuUpdate:    (pk, data)  => api.patch(`/designs/sku/${pk}/`, data),
   skuDelete:    (pk)        => api.delete(`/designs/sku/${pk}/`),
+  skuDeleteGroup: (params)  => api.delete('/designs/sku/', { params }),
 
 }
 
@@ -280,6 +301,7 @@ export const shippingApi = {
 
   // Stores (print center + sub-user)
   stores:         (params)           => api.get('/shipping/stores/', { params }),
+  stats:          (params)           => api.get('/shipping/stats/', { params }),
   updateStore:    (pk, payload)      => api.patch(`/shipping/stores/${pk}/`, payload),
   assignStore:    (pk, subUserIds)   => api.post(`/shipping/stores/${pk}/assign/`, { sub_user_ids: subUserIds }),
   syncStore:      (pk)               => api.post(`/shipping/stores/${pk}/sync/`),
@@ -311,10 +333,20 @@ export const shippingApi = {
   updateFixedRate:       (pk, data)  => api.patch(`/shipping/fixed-rates/${pk}/`, data),
   deleteFixedRate:       (pk)        => api.delete(`/shipping/fixed-rates/${pk}/`),
 
+  // Category box rules (fixed box size by category + weight bracket)
+  categoryBoxRules:       ()          => api.get('/shipping/category-box-rules/'),
+  createCategoryBoxRule:  (payload)   => api.post('/shipping/category-box-rules/', payload),
+  updateCategoryBoxRule:  (pk, data)  => api.patch(`/shipping/category-box-rules/${pk}/`, data),
+  deleteCategoryBoxRule:  (pk)        => api.delete(`/shipping/category-box-rules/${pk}/`),
+
   // Shipping service defaults (sub-user picks default per category)
   myServiceOptions:      ()          => api.get('/shipping/service-options/mine/'),
   myServiceDefaults:     ()          => api.get('/shipping/service-defaults/'),
   setMyServiceDefault:   (payload)   => api.put('/shipping/service-defaults/', payload),
+  myValueOverrides:      ()          => api.get('/shipping/value-overrides/mine/'),
+  createValueOverride:   (payload)   => api.post('/shipping/value-overrides/mine/', payload),
+  updateValueOverride:   (id, payload) => api.patch(`/shipping/value-overrides/mine/${id}/`, payload),
+  deleteValueOverride:   (id)        => api.delete(`/shipping/value-overrides/mine/${id}/`),
 }
 
 // ── Production ────────────────────────────────────────────────────────────────
@@ -322,6 +354,8 @@ export const shippingApi = {
 export const productionApi = {
   batches:      ()          => api.get('/production/batches/'),
   createBatch:  (payload)   => api.post('/production/batches/', payload),
+  getBatchDefaults:  ()        => api.get('/production/batches/defaults/'),
+  saveBatchDefaults: (payload) => api.patch('/production/batches/defaults/', payload),
   batch:        (pk)        => api.get(`/production/batches/${pk}/`),
   completeBatch:(pk)        => api.patch(`/production/batches/${pk}/`, { status: 'completed' }),
   preflight:    (payload)   => api.post('/production/batches/preflight/', payload),

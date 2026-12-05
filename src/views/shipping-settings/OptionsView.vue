@@ -15,15 +15,46 @@ const CATEGORIES = [
   { key: 'standard', label: 'Standard Shipping' },
   { key: 'priority', label: 'Priority' },
   { key: 'express',  label: 'Express' },
+  { key: 'media_mail', label: 'Media Mail' },
 ]
 
 const serviceOptions = ref([])
 const newOptionForms = reactive({
-  standard: { provider: 'shipstation', carrier_code: '', service_code: '', service_name: '' },
-  priority: { provider: 'shipstation', carrier_code: '', service_code: '', service_name: '' },
-  express:  { provider: 'shipstation', carrier_code: '', service_code: '', service_name: '' },
+  standard: { provider: 'shipstation', carrier_code: '', service_code: '', service_name: '', estimated_days: '' },
+  priority: { provider: 'shipstation', carrier_code: '', service_code: '', service_name: '', estimated_days: '' },
+  express:  { provider: 'shipstation', carrier_code: '', service_code: '', service_name: '', estimated_days: '' },
+  media_mail: { provider: 'shipstation', carrier_code: '', service_code: '', service_name: '', estimated_days: '' },
 })
 const addingOptionCategory = ref(null)
+
+// ── Media Mail auto-select weight threshold ───────────────────────────────────
+
+const mediaMailWeight      = ref('')
+const mediaMailWeightSaved = ref('')
+const mediaMailSaving      = ref(false)
+
+async function loadMediaMailWeight() {
+  try {
+    const { data } = await shippingApi.pcShippingSettings()
+    mediaMailWeight.value      = data.media_mail_max_weight_oz ?? ''
+    mediaMailWeightSaved.value = mediaMailWeight.value
+  } catch { /* non-fatal */ }
+}
+
+async function saveMediaMailWeight() {
+  mediaMailSaving.value = true
+  error.value = ''
+  try {
+    await shippingApi.updatePcShippingSettings({
+      media_mail_max_weight_oz: mediaMailWeight.value === '' ? null : mediaMailWeight.value,
+    })
+    mediaMailWeightSaved.value = mediaMailWeight.value
+  } catch {
+    error.value = 'Failed to save the Media Mail weight limit.'
+  } finally {
+    mediaMailSaving.value = false
+  }
+}
 
 async function loadServiceOptions() {
   try {
@@ -43,7 +74,7 @@ async function addServiceOption(category) {
   try {
     const { data } = await shippingApi.createServiceOption({ category, ...form })
     serviceOptions.value.push(data)
-    newOptionForms[category] = { provider: 'shipstation', carrier_code: '', service_code: '', service_name: '' }
+    newOptionForms[category] = { provider: 'shipstation', carrier_code: '', service_code: '', service_name: '', estimated_days: '' }
   } catch (e) {
     error.value = e?.response?.data?.detail ?? 'Failed to add shipping option.'
   } finally {
@@ -74,7 +105,7 @@ async function toggleServiceOptionActive(option) {
 // ── Inline edit of an existing service option ─────────────────────────────────
 
 const editingOptionId = ref(null)
-const editOptionForm  = reactive({ provider: 'shipstation', carrier_code: '', service_code: '', service_name: '' })
+const editOptionForm  = reactive({ provider: 'shipstation', carrier_code: '', service_code: '', service_name: '', estimated_days: '' })
 const savingOptionEdit = ref(false)
 
 function startEditOption(option) {
@@ -83,6 +114,7 @@ function startEditOption(option) {
   editOptionForm.carrier_code = option.carrier_code
   editOptionForm.service_code = option.service_code
   editOptionForm.service_name = option.service_name
+  editOptionForm.estimated_days = option.estimated_days
 }
 
 function cancelEditOption() {
@@ -107,7 +139,7 @@ async function saveEditOption(option) {
 onMounted(async () => {
   loading.value = true
   try {
-    await loadServiceOptions()
+    await Promise.all([loadServiceOptions(), loadMediaMailWeight()])
   } finally {
     loading.value = false
   }
@@ -132,6 +164,23 @@ onMounted(async () => {
       <div class="space-y-5">
         <div v-for="cat in CATEGORIES" :key="cat.key" class="rounded-lg border border-card-border p-3">
           <div class="text-sm font-semibold mb-2">{{ cat.label }}</div>
+
+          <div v-if="cat.key === 'media_mail'" class="flex flex-wrap items-end gap-2 mb-3 p-2.5 bg-sidebar-bg rounded-lg">
+            <div>
+              <label class="text-[10px] text-text-muted block mb-0.5">Auto-select under (oz)</label>
+              <input v-model="mediaMailWeight" type="number" step="0.01" min="0" placeholder="e.g. 13 (blank = off)"
+                class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-40" />
+            </div>
+            <button @click="saveMediaMailWeight" :disabled="mediaMailSaving || mediaMailWeight === mediaMailWeightSaved"
+              class="btn-primary text-xs py-1.5 px-3 disabled:opacity-50">
+              {{ mediaMailSaving ? '…' : 'Save' }}
+            </button>
+            <span class="text-[11px] text-text-muted w-full">
+              Orders made entirely of "Media Mail Eligible" products (set per product in Catalog), at or
+              under this weight, auto-select the option below instead of the sub-user's normal category.
+              Blank disables this.
+            </span>
+          </div>
 
           <div v-if="optionsForCategory(cat.key).length" class="space-y-1.5 mb-3">
             <div v-for="opt in optionsForCategory(cat.key)" :key="opt.id"
@@ -161,6 +210,11 @@ onMounted(async () => {
                     title="Shown to sub-users as-is — never mention the provider (ShipStation, ByeLabel, ...), that stays internal."
                     class="rounded-lg border border-card-border px-2 py-1 text-xs w-44" />
                 </div>
+                <div>
+                  <label class="text-[10px] text-text-muted block mb-0.5">Est. Delivery</label>
+                  <input v-model="editOptionForm.estimated_days" type="text" placeholder="e.g. 2-5 business days"
+                    class="rounded-lg border border-card-border px-2 py-1 text-xs w-36" />
+                </div>
                 <button @click="saveEditOption(opt)"
                   :disabled="savingOptionEdit || !editOptionForm.carrier_code || !editOptionForm.service_code"
                   class="btn-primary text-xs py-1 px-3 disabled:opacity-50">
@@ -176,6 +230,7 @@ onMounted(async () => {
                   <span class="font-medium">{{ opt.service_name || opt.service_code }}</span>
                   <span class="text-text-muted text-xs ml-2">{{ opt.carrier_code }} / {{ opt.service_code }}</span>
                   <span class="text-[10px] text-accent bg-accent/10 rounded-full px-1.5 py-0.5 ml-2">{{ opt.provider_display }}</span>
+                  <span v-if="opt.estimated_days" class="text-xs text-text-muted ml-2">· {{ opt.estimated_days }}</span>
                 </div>
                 <div class="flex items-center gap-2 shrink-0 ml-2">
                   <button @click="toggleServiceOptionActive(opt)"
@@ -214,6 +269,11 @@ onMounted(async () => {
               <input v-model="newOptionForms[cat.key].service_name" type="text" placeholder="e.g. USPS Priority Mail (not: ByeLabel USPS)"
                 title="Shown to sub-users as-is — never mention the provider (ShipStation, ByeLabel, ...), that stays internal."
                 class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-44" />
+            </div>
+            <div>
+              <label class="text-[10px] text-text-muted block mb-0.5">Est. Delivery</label>
+              <input v-model="newOptionForms[cat.key].estimated_days" type="text" placeholder="e.g. 2-5 business days"
+                class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-36" />
             </div>
             <button @click="addServiceOption(cat.key)"
               :disabled="addingOptionCategory === cat.key || !newOptionForms[cat.key].carrier_code || !newOptionForms[cat.key].service_code"
