@@ -3,12 +3,12 @@ import { ref, computed, onMounted } from 'vue'
 import { superAdminApi } from '@/api/endpoints'
 import ProductFormModal from '@/components/catalog/ProductFormModal.vue'
 import { confirmDialog } from '@/composables/useConfirm'
+import { showToast } from '@/composables/useToast'
 
 // ── State ─────────────────────────────────────────────────────────────────────
 const products = ref([])
 const loading  = ref(true)
 const error    = ref('')
-const success  = ref('')
 
 async function load() {
   loading.value = true; error.value = ''
@@ -93,7 +93,7 @@ async function openEdit(product) {
 
 function onSaved() {
   showModal.value = false
-  success.value   = modalMode.value === 'create' ? 'Product created.' : 'Product updated.'
+  showToast(modalMode.value === 'create' ? 'Product created.' : 'Product updated.')
   load()
 }
 
@@ -109,7 +109,7 @@ async function deleteProduct(product) {
   deletingId.value = product.id; error.value = ''
   try {
     await superAdminApi.deleteProduct(product.id)
-    success.value = `"${product.name}" deleted.`
+    showToast(`"${product.name}" deleted.`)
     load()
   } catch { error.value = 'Delete failed.' }
   finally   { deletingId.value = null }
@@ -143,7 +143,7 @@ async function submitUpload() {
     const fd = new FormData()
     fd.append('file', uploadFile.value)
     const { data } = await superAdminApi.uploadProducts(fd)
-    success.value    = `Upload complete: ${data.created_products} products, ${data.created_variants} variants created.`
+    showToast(`Upload complete: ${data.created_products} products, ${data.created_variants} variants created.`)
     uploadModal.value = false
     load()
   } catch (e) {
@@ -167,9 +167,6 @@ async function submitUpload() {
 
     <!-- Feedback -->
     <div v-if="error"   class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{{ error }}</div>
-    <div v-if="success" class="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-700 flex justify-between">
-      {{ success }}<button @click="success=''" class="text-emerald-500 ml-4">✕</button>
-    </div>
 
     <!-- Main layout -->
     <div class="flex gap-5 items-start">

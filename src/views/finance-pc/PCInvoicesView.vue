@@ -5,6 +5,7 @@ import { financeApi, subUsersApi } from '@/api/endpoints'
 import { usePeriodFilter } from '../finance/usePeriodFilter'
 import InvoiceCard from '../finance/InvoiceCard.vue'
 import InvoiceDetailModal from '../finance/InvoiceDetailModal.vue'
+import { showToast } from '@/composables/useToast'
 
 const router = useRouter()
 
@@ -20,7 +21,6 @@ const statusFilter = ref('') // '' = any status
 const invoices = ref([])
 const loading = ref(false)
 const error = ref('')
-const success = ref('')
 const pagination = reactive({ count: 0, page: 1, page_size: 24 })
 
 const selected = ref(null)
@@ -66,7 +66,7 @@ async function markPaid(note) {
   acting.value = true
   try {
     const { data } = await financeApi.updateSubUserInvoice(inv.sub_user, inv.id, { status: 'paid', note })
-    success.value = `Marked ${inv.sub_user_name || inv.sub_user_email}'s ${inv.period_month}/${inv.period_year} invoice as paid.`
+    showToast(`Marked ${inv.sub_user_name || inv.sub_user_email}'s ${inv.period_month}/${inv.period_year} invoice as paid.`)
     selected.value = data
     await loadInvoices()
   } catch {
@@ -81,7 +81,7 @@ async function revert() {
   acting.value = true
   try {
     const { data } = await financeApi.updateSubUserInvoice(inv.sub_user, inv.id, { status: 'pending' })
-    success.value = `Reverted ${inv.sub_user_name || inv.sub_user_email}'s ${inv.period_month}/${inv.period_year} invoice to unpaid.`
+    showToast(`Reverted ${inv.sub_user_name || inv.sub_user_email}'s ${inv.period_month}/${inv.period_year} invoice to unpaid.`)
     selected.value = data
     await loadInvoices()
   } catch {
@@ -122,10 +122,6 @@ onMounted(() => {
     <div v-if="error" class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 flex justify-between">
       {{ error }}
       <button @click="error = ''" class="text-red-500">✕</button>
-    </div>
-    <div v-if="success" class="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-700 flex justify-between">
-      {{ success }}
-      <button @click="success = ''" class="text-emerald-500">✕</button>
     </div>
 
     <!-- Filters -->

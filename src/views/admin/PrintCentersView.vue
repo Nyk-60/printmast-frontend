@@ -3,6 +3,7 @@ import { ref, reactive, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { superAdminApi } from '@/api/endpoints'
+import { showToast } from '@/composables/useToast'
 
 const router = useRouter()
 const auth   = useAuthStore()
@@ -12,7 +13,6 @@ const auth   = useAuthStore()
 const printCenters = ref([])
 const loading      = ref(true)
 const error        = ref('')
-const success      = ref('')
 const statusFilter = ref('')
 
 // ── Timezone list (common options) ────────────────────────────────────────────
@@ -75,7 +75,7 @@ async function setStatus(pc, newStatus) {
     const fd = new FormData()
     fd.append('status', newStatus)
     await superAdminApi.updatePrintCenter(pc.id, fd)
-    success.value = `${pc.company_name} → ${newStatus}`
+    showToast(`${pc.company_name} → ${newStatus}`)
     load()
   } catch (e) {
     error.value = e?.response?.data?.detail ?? 'Action failed.'
@@ -151,7 +151,7 @@ async function saveCreate() {
       fd.append('logo', createForm.value.logo)
 
     await superAdminApi.createPrintCenter(fd)
-    success.value     = `${createForm.value.company_name} created.`
+    showToast(`${createForm.value.company_name} created.`)
     createModal.value = false
     load()
   } catch (e) {
@@ -213,7 +213,7 @@ async function saveEdit() {
       fd.append('logo', editForm.value.logo)
 
     await superAdminApi.updatePrintCenter(editTarget.value.id, fd)
-    success.value   = `${editForm.value.company_name} saved.`
+    showToast(`${editForm.value.company_name} saved.`)
     editModal.value = false
     load()
   } catch (e) {
@@ -300,9 +300,6 @@ const STATUS_OPTIONS = [
 
     <!-- Feedback -->
     <div v-if="error"   class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{{ error }}</div>
-    <div v-if="success" class="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-700 flex justify-between">
-      {{ success }}<button @click="success=''" class="text-emerald-500 ml-4">✕</button>
-    </div>
 
     <!-- Stat filter cards -->
     <div class="grid grid-cols-2 md:grid-cols-4 gap-4">

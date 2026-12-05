@@ -1,13 +1,13 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { subUsersApi } from '@/api/endpoints'
+import { showToast } from '@/composables/useToast'
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
 const subUsers = ref([])
 const loading  = ref(true)
 const error    = ref('')
-const success  = ref('')
 
 async function load() {
   loading.value = true
@@ -31,6 +31,9 @@ function blankForm(overrides = {}) {
     email:    '',
     full_name: '',
     password: '',
+    // Balance
+    negative_balance_limit: '0.00',
+    unlimited_negative_balance: false,
     // Shipping markup
     shipping_markup_type:  'fixed',
     shipping_markup_value: '0.00',
@@ -42,6 +45,8 @@ function blankForm(overrides = {}) {
     can_upload_product_mapping:  true,
     can_reship_without_pc_approval: false,
     can_report_lost_shipment:      false,
+    can_resize_designs:            false,
+    can_use_media_mail:            false,
     ...overrides,
   }
 }
@@ -68,7 +73,7 @@ async function submitCreate() {
   createError.value   = ''
   try {
     await subUsersApi.create(cleanPayload(createForm.value))
-    success.value     = 'Sub-user created.'
+    showToast('Sub-user created.')
     createModal.value = false
     load()
   } catch (e) {
@@ -95,6 +100,8 @@ function openEdit(su) {
     full_name: su.full_name ?? '',
     // no password field in edit — blank = no change
     password: '',
+    negative_balance_limit:     su.negative_balance_limit ?? '0.00',
+    unlimited_negative_balance: su.unlimited_negative_balance ?? false,
     shipping_markup_type:     su.shipping_markup_type ?? 'fixed',
     shipping_markup_value:    su.shipping_markup_value ?? '0.00',
     extra_print_area_enabled: su.extra_print_area_enabled ?? false,
@@ -103,6 +110,8 @@ function openEdit(su) {
     can_upload_product_mapping:     su.can_upload_product_mapping ?? true,
     can_reship_without_pc_approval: su.can_reship_without_pc_approval ?? false,
     can_report_lost_shipment:       su.can_report_lost_shipment ?? false,
+    can_resize_designs:             su.can_resize_designs ?? false,
+    can_use_media_mail:             su.can_use_media_mail ?? false,
   })
   editError.value  = ''
   editModal.value  = true
@@ -115,7 +124,7 @@ async function saveEdit() {
     const payload = cleanPayload(editForm.value)
     if (!payload.password) delete payload.password
     await subUsersApi.update(editTarget.value.id, payload)
-    success.value   = 'Sub-user updated.'
+    showToast('Sub-user updated.')
     editModal.value = false
     load()
   } catch {
@@ -149,7 +158,7 @@ async function submitBalance() {
   balanceError.value   = ''
   try {
     await subUsersApi.addBalance(balanceTarget.value.id, { amount: amt, description: balanceNote.value })
-    success.value      = `$${amt.toFixed(2)} added to ${balanceTarget.value.email}.`
+    showToast(`$${amt.toFixed(2)} added to ${balanceTarget.value.email}.`)
     balanceModal.value = false
     load()
   } catch (e) {
@@ -167,7 +176,7 @@ async function toggleActive(su) {
   togglingId.value = su.id
   try {
     await subUsersApi.toggleActive(su.id)
-    success.value = `${su.email} ${su.is_active ? 'deactivated' : 'activated'}.`
+    showToast(`${su.email} ${su.is_active ? 'deactivated' : 'activated'}.`)
     load()
   } catch {
     error.value = 'Toggle failed.'
@@ -186,10 +195,6 @@ async function toggleActive(su) {
 
     <!-- Feedback -->
     <div v-if="error" class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{{ error }}</div>
-    <div v-if="success" class="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-700 flex justify-between">
-      {{ success }}
-      <button @click="success = ''" class="text-emerald-500">✕</button>
-    </div>
 
     <!-- Loading -->
     <div v-if="loading" class="space-y-3">
@@ -213,6 +218,7 @@ async function toggleActive(su) {
             <th class="text-left px-5 py-3">Status</th>
             <th class="text-right px-5 py-3">Current Balance</th>
             <th class="text-left px-5 py-3">Shipping Markup</th>
+            <th class="text-right px-5 py-3">Stores</th>
             <th class="text-right px-5 py-3">Total Processed</th>
             <th class="text-right px-5 py-3">Total Orders</th>
             <th class="text-right px-5 py-3">Total Items</th>
@@ -241,6 +247,9 @@ async function toggleActive(su) {
             <td class="px-5 py-3 text-text-secondary">
               <span v-if="su.shipping_markup_type === 'percent'">{{ su.shipping_markup_value }}%</span>
               <span v-else>+${{ Number(su.shipping_markup_value).toFixed(2) }}</span>
+            </td>
+            <td class="px-5 py-3 text-right text-text-secondary">
+              {{ su.store_count ?? 0 }}
             </td>
             <td class="px-5 py-3 text-right text-text-secondary">
               ${{ Number(su.processed_total ?? 0).toFixed(2) }}
@@ -316,6 +325,31 @@ async function toggleActive(su) {
               </div>
             </div>
 
+            <!-- ── Balance ─────────────────────────────────────────────────── -->
+            <div class="space-y-3 mt-5">
+              <div class="text-xs font-semibold text-text-secondary uppercase tracking-wide">Balance</div>
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="text-xs text-text-secondary">
+                    Negative Balance Limit ($)
+                  </label>
+                  <label class="flex items-center gap-1.5 text-xs text-text-secondary">
+                    <input type="checkbox"
+                      v-model="(createModal ? createForm : editForm).unlimited_negative_balance"
+                      class="accent-accent" />
+                    Unlimited
+                  </label>
+                </div>
+                <p class="text-xs text-text-muted mb-1">
+                  How far below $0 this sub-user may go before Send to Print is blocked.
+                </p>
+                <input v-model="(createModal ? createForm : editForm).negative_balance_limit"
+                  type="number" step="0.01" min="0"
+                  :disabled="(createModal ? createForm : editForm).unlimited_negative_balance"
+                  class="w-full rounded-lg border border-card-border px-3 py-2 text-sm disabled:bg-gray-50 disabled:text-text-muted" />
+              </div>
+            </div>
+
             <!-- ── Shipping Markup ─────────────────────────────────────────── -->
             <div class="space-y-3 mt-5">
               <div class="text-xs font-semibold text-text-secondary uppercase tracking-wide">Shipping Markup</div>
@@ -363,6 +397,8 @@ async function toggleActive(su) {
                   { key: 'can_upload_product_mapping',    label: 'Product Mapping' },
                   { key: 'can_reship_without_pc_approval', label: 'Auto-Approve Reships' },
                   { key: 'can_report_lost_shipment',       label: 'Report Lost Shipment' },
+                  { key: 'can_resize_designs',             label: 'Resize Print Designs' },
+                  { key: 'can_use_media_mail',             label: 'Media Mail Shipping' },
                 ]" :key="perm.key" class="flex items-center gap-2 text-sm">
                   <input type="checkbox"
                     v-model="(createModal ? createForm : editForm)[perm.key]"

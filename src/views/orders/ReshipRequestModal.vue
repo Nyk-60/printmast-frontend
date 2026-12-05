@@ -43,6 +43,11 @@ const result    = ref(null) // the created ReshipRequest, once submitted — sho
 const showAddressEdit = ref(false)
 const addressEdit = ref({})
 
+// A refund only makes sense once the order has actually shipped — before that
+// the right move is to fix/recall the order, not refund something unfulfilled.
+// Mirrors the backend check in apps/reship/views.py::ReshipRequestCreateView.
+const canRefund = computed(() => ['shipped', 'delivered'].includes(props.order?.status))
+
 function chooseMode(mode) {
   requestType.value = mode === 'refund' ? 'refund' : 'reship'
   faultType.value = mode === 'self' ? 'self' : 'pc'
@@ -236,11 +241,14 @@ async function submit() {
             <div class="font-semibold text-lg">Print center's mistake</div>
             <div class="text-base text-text-secondary mt-1">Sent for approval, free of charge once approved.</div>
           </button>
-          <button @click="chooseMode('refund')"
-            class="card p-5 flex flex-col items-center text-center hover:border-accent/50 transition">
+          <button @click="chooseMode('refund')" :disabled="!canRefund"
+            :title="canRefund ? '' : 'Only available once the order has shipped'"
+            class="card p-5 flex flex-col items-center text-center hover:border-accent/50 transition disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-card-border">
             <img :src="iconRefund" class="w-14 h-14 mb-2" />
             <div class="font-semibold text-lg">Refund request</div>
-            <div class="text-base text-text-secondary mt-1">Customer wants a refund, not a reship — sent for approval, credited to your balance.</div>
+            <div class="text-base text-text-secondary mt-1">
+              {{ canRefund ? 'Customer wants a refund, not a reship — sent for approval, credited to your balance.' : 'Only available once the order has shipped.' }}
+            </div>
           </button>
         </div>
 

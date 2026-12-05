@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { teamMembersApi, shippingApi } from '@/api/endpoints'
+import { showToast } from '@/composables/useToast'
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
@@ -8,7 +9,6 @@ const teamMembers = ref([])
 const myStores    = ref([])
 const loading      = ref(true)
 const error        = ref('')
-const success       = ref('')
 
 async function load() {
   loading.value = true
@@ -47,7 +47,7 @@ async function submitCreate() {
   createError.value   = ''
   try {
     await teamMembersApi.create(createForm.value)
-    success.value     = 'Team member created.'
+    showToast('Team member created.')
     createModal.value = false
     load()
   } catch (e) {
@@ -82,7 +82,7 @@ async function saveEdit() {
     const payload = { ...editForm.value }
     if (!payload.password) delete payload.password
     await teamMembersApi.update(editTarget.value.id, payload)
-    success.value   = 'Team member updated.'
+    showToast('Team member updated.')
     editModal.value = false
     load()
   } catch {
@@ -100,7 +100,7 @@ async function toggleActive(tm) {
   togglingId.value = tm.id
   try {
     await teamMembersApi.update(tm.id, { is_active: !tm.is_active })
-    success.value = `${tm.email} ${tm.is_active ? 'deactivated' : 'activated'}.`
+    showToast(`${tm.email} ${tm.is_active ? 'deactivated' : 'activated'}.`)
     load()
   } catch {
     error.value = 'Toggle failed.'
@@ -135,7 +135,7 @@ async function saveStores() {
   storesError.value   = ''
   try {
     await teamMembersApi.setStores(storesTarget.value.id, storesSelected.value)
-    success.value    = `Stores updated for ${storesTarget.value.email}.`
+    showToast(`Stores updated for ${storesTarget.value.email}.`)
     storesModal.value = false
     load()
   } catch {
@@ -155,10 +155,6 @@ async function saveStores() {
 
     <!-- Feedback -->
     <div v-if="error" class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{{ error }}</div>
-    <div v-if="success" class="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-700 flex justify-between">
-      {{ success }}
-      <button @click="success = ''" class="text-emerald-500">✕</button>
-    </div>
 
     <!-- Loading -->
     <div v-if="loading" class="space-y-3">

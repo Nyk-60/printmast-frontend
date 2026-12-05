@@ -4,6 +4,7 @@ import { reshipApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import ReshipRequestCard from './ReshipRequestCard.vue'
 import ReshipRequestDetailModal from './ReshipRequestDetailModal.vue'
+import { showToast } from '@/composables/useToast'
 
 const auth = useAuthStore()
 const canManage = computed(() => auth.isPrintCenter)
@@ -16,7 +17,6 @@ const search = ref('')
 const requests = ref([])
 const loading = ref(false)
 const error = ref('')
-const success = ref('')
 const pagination = reactive({ count: 0, page: 1, page_size: 24 })
 
 const selected = ref(null)
@@ -60,9 +60,9 @@ async function approve() {
   acting.value = true
   try {
     const { data } = await reshipApi.approve(selected.value.id)
-    success.value = data.shipstation_synced
+    showToast(data.shipstation_synced
       ? `Reship for order ${data.order_number} approved — ${data.new_order_number} created and sent to ShipStation.`
-      : `Reship for order ${data.order_number} approved — ${data.new_order_number} created, but ShipStation push failed: ${data.shipstation_sync_error}`
+      : `Reship for order ${data.order_number} approved — ${data.new_order_number} created, but ShipStation push failed: ${data.shipstation_sync_error}`)
     selected.value = data
     await load()
   } catch {
@@ -76,7 +76,7 @@ async function reject(note) {
   acting.value = true
   try {
     const { data } = await reshipApi.reject(selected.value.id, note)
-    success.value = `Reship for order ${data.order_number} rejected.`
+    showToast(`Reship for order ${data.order_number} rejected.`)
     selected.value = data
     await load()
   } catch {
@@ -90,9 +90,9 @@ async function retryPush() {
   acting.value = true
   try {
     const { data } = await reshipApi.retryPush(selected.value.id)
-    success.value = data.shipstation_synced
+    showToast(data.shipstation_synced
       ? `Reship for order ${data.order_number} was sent to ShipStation.`
-      : `Still could not be sent to ShipStation: ${data.shipstation_sync_error}`
+      : `Still could not be sent to ShipStation: ${data.shipstation_sync_error}`)
     selected.value = data
     await load()
   } catch (e) {
@@ -136,10 +136,6 @@ onUnmounted(() => {
     <div v-if="error" class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 flex justify-between">
       {{ error }}
       <button @click="error = ''" class="text-red-500">✕</button>
-    </div>
-    <div v-if="success" class="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-700 flex justify-between">
-      {{ success }}
-      <button @click="success = ''" class="text-emerald-500">✕</button>
     </div>
 
     <div class="flex border-b border-card-border">
