@@ -156,7 +156,7 @@ async function deleteBrand(b) {
 const form = reactive({
   name: '', sku: '', description: '',
   brand: '', category: '', age: '', subcategory: '', base_price: '',
-  badge: '', is_active: true,
+  badge: '', is_active: true, is_stackable: true, is_media_mail_eligible: false,
 })
 
 const imageFile    = ref(null)
@@ -168,7 +168,7 @@ const saveErr      = ref('')
 function loadProduct(p) {
   if (!p) {
     Object.assign(form, { name:'', sku:'', description:'', brand:'', category:'', age:'', subcategory:'',
-      base_price:'', badge:'', is_active:true })
+      base_price:'', badge:'', is_active:true, is_stackable:true, is_media_mail_eligible:false })
     imageFile.value    = null
     imagePreview.value = ''
     imageCleared.value = false
@@ -187,6 +187,8 @@ function loadProduct(p) {
     base_price:  p.base_price ?? '',
     badge:       p.badge ?? '',
     is_active:   p.is_active ?? true,
+    is_stackable: p.is_stackable ?? true,
+    is_media_mail_eligible: p.is_media_mail_eligible ?? false,
   })
   imageFile.value    = null
   imagePreview.value = p.primary_image ?? ''
@@ -287,23 +289,21 @@ const localVariants    = ref([])   // working draft — all edits go here
 const varLoad          = ref(false)
 const varErr           = ref('')
 const editVid          = ref(null)
-const editVData        = reactive({
-  price: '', weight: '', is_dark: false,
-  dim_l: '', dim_w: '', dim_h: '', dim_h_per: '', dim_h_step: 1, is_stackable: true,
-})
+const editVData        = reactive({ price: '', weight: '', is_dark: false })
 const addingV    = ref(false)
 const addVMode   = ref(null)
 const newVData   = ref(null)
 const showAddMenu = ref(false)
 
-// Per-variant dimension rules (lazy-loaded when editing)
-const dimRulesMap = ref({})
-const newRuleForm = ref(null)
-const savingRule  = ref(false)
+// Per-size package dimensions (one entry per product size, shared across colors)
+const sizeDimsList = ref([])   // [{id, size, dim_length_in, ...}] as loaded/edited
+const sizeDimsErr  = ref('')
+const sizeDimsSaving = ref(false)
+const sizeDimsEditRow = ref(null) // size string currently showing its qty-rule editor
+const dimRulesMap  = ref({})       // keyed by PrintCenterSizeDims id
+const newRuleForm  = ref(null)
+const savingRule   = ref(false)
 
-// Bulk dimension editing
-const showBulkDims = ref(false)
-const bulkDimBar   = reactive({ l: '', w: '', h: '', h_per: '', h_step: 1, stackable: true })
 const varSel       = ref({})
 
 const allVarsSelected = computed(() =>
@@ -334,13 +334,7 @@ const changedVariantIds = computed(() => {
         +lv.cost     !== +o.cost             ||
         +lv.price    !== +o.price            ||
         +lv.weight_oz !== +o.weight_oz       ||
-        lv.is_dark   !== o.is_dark           ||
-        +lv.dim_length_in          !== +o.dim_length_in          ||
-        +lv.dim_width_in           !== +o.dim_width_in           ||
-        +lv.dim_height_base_in     !== +o.dim_height_base_in     ||
-        +lv.dim_height_per_unit_in !== +o.dim_height_per_unit_in ||
-        +lv.dim_height_step        !== +o.dim_height_step        ||
-        lv.is_stackable !== o.is_stackable
+        lv.is_dark   !== o.is_dark
       )
     })
     .map(v => v.id)
@@ -356,13 +350,7 @@ async function saveAllVariants() {
     for (const v of localVariants.value.filter(v => changedVariantIds.value.includes(v.id))) {
       const payload = props.role === 'superadmin'
         ? { price: v.price, weight_oz: v.weight_oz, is_dark: v.is_dark }
-        : {
-            cost: v.cost, weight_oz: v.weight_oz, is_dark: v.is_dark, is_active: v.is_active,
-            dim_length_in: v.dim_length_in, dim_width_in: v.dim_width_in,
-            dim_height_base_in: v.dim_height_base_in,
-            dim_height_per_unit_in: v.dim_height_per_unit_in,
-            dim_height_step: v.dim_height_step, is_stackable: v.is_stackable,
-          }
+        : { cost: v.cost, weight_oz: v.weight_oz, is_dark: v.is_dark, is_active: v.is_active }
       if (props.role === 'superadmin') await superAdminApi.updateVariant(props.product.id, v.id, payload)
       else                             await catalogApi.updateVariant(props.product.id, v.id, payload)
     }
@@ -396,18 +384,6 @@ function applyBulkActive(val) {
   localVariants.value.filter(v => varSel.value[v.id]).forEach(v => { v.is_active = val })
 }
 
-function applyBulkDims() {
-  const patch = {
-    dim_length_in:          bulkDimBar.l     || 0,
-    dim_width_in:           bulkDimBar.w     || 0,
-    dim_height_base_in:     bulkDimBar.h     || 0,
-    dim_height_per_unit_in: bulkDimBar.h_per || 0,
-    dim_height_step:        bulkDimBar.h_step || 1,
-    is_stackable:           bulkDimBar.stackable,
-  }
-  localVariants.value.filter(v => varSel.value[v.id]).forEach(v => Object.assign(v, patch))
-}
-
 // Dark/Light is governed per color, not per size — toggling one color applies
 // it to every size-variant sharing that color name in one go.
 const uniqueColors = computed(() => {
@@ -436,18 +412,21 @@ async function loadVariants() {
       const { data } = await superAdminApi.productVariants(props.product.id)
       existingVariants.value = data.results ?? data
     } else {
-      const [prodRes, dimsRes] = await Promise.all([
+      const [prodRes, dimsRes, sizeDimsRes] = await Promise.all([
         catalogApi.myCatalogProduct(props.product.id),
         catalogApi.printAreaDims(props.product.id),
+        catalogApi.sizeDims(props.product.id),
       ])
       existingVariants.value = prodRes.data.variants ?? []
       printAreas.value       = prodRes.data.print_areas ?? []
+      sizeDimsList.value      = sizeDimsRes.data ?? []
       dimsRes.data.forEach(s => {
         const k = `${s.print_area}_${s.size}`
         dimSpecs[k]          = String(Number(s.max_dim_in) || '')
         dimSpecs[k + '_w']   = String(Number(s.max_width_in) || '')
         dimSpecs[k + '_h']   = String(Number(s.max_height_in) || '')
       })
+      syncSizeDimsRows()
     }
     localVariants.value = cloneVariants(existingVariants.value)
   } catch { varErr.value = 'Failed to load variants.' }
@@ -459,29 +438,77 @@ function startEditV(v) {
   editVData.price        = props.role === 'superadmin' ? (v.price ?? v.cost) : v.cost
   editVData.weight       = v.weight_oz ?? ''
   editVData.is_dark      = v.is_dark ?? false
-  editVData.dim_l        = +v.dim_length_in > 0          ? String(v.dim_length_in)          : ''
-  editVData.dim_w        = +v.dim_width_in > 0           ? String(v.dim_width_in)           : ''
-  editVData.dim_h        = +v.dim_height_base_in > 0     ? String(v.dim_height_base_in)     : ''
-  editVData.dim_h_per    = +v.dim_height_per_unit_in > 0 ? String(v.dim_height_per_unit_in) : ''
-  editVData.dim_h_step   = v.dim_height_step ?? 1
-  editVData.is_stackable = v.is_stackable ?? true
-  newRuleForm.value      = null
-  if (props.role !== 'superadmin' && dimRulesMap.value[v.id] === undefined) {
-    loadDimRules(v.id)
-  }
 }
-function cancelEditV() { editVid.value = null; newRuleForm.value = null }
+function cancelEditV() { editVid.value = null }
 
-async function loadDimRules(variantId) {
+function saveEditV(v) {
+  const patch = props.role === 'superadmin'
+    ? { price: editVData.price, weight_oz: editVData.weight, is_dark: editVData.is_dark }
+    : { cost:  editVData.price, weight_oz: editVData.weight, is_dark: editVData.is_dark }
+  const idx = localVariants.value.findIndex(e => e.id === v.id)
+  if (idx !== -1) Object.assign(localVariants.value[idx], patch)
+  editVid.value = null
+}
+
+// ── Per-size package dimensions ───────────────────────────────────────────────
+
+// Keeps one row per current product size — adds a blank row for any size
+// that doesn't have dims yet, so the grid always shows every size.
+function syncSizeDimsRows() {
+  const bySize = {}
+  sizeDimsList.value.forEach(sd => { bySize[sd.size] = sd })
+  sizeDimsList.value = productSizes.value.map(size => bySize[size] || {
+    id: null, size,
+    dim_length_in: '', dim_width_in: '', dim_height_base_in: '',
+    dim_height_per_unit_in: '', dim_height_step: 1,
+  })
+}
+
+async function saveSizeDimsRow(row) {
+  if (!props.product) return
+  sizeDimsSaving.value = true; sizeDimsErr.value = ''
+  const payload = {
+    size: row.size,
+    dim_length_in:          row.dim_length_in || 0,
+    dim_width_in:           row.dim_width_in || 0,
+    dim_height_base_in:     row.dim_height_base_in || 0,
+    dim_height_per_unit_in: row.dim_height_per_unit_in || 0,
+    dim_height_step:        row.dim_height_step || 1,
+  }
+  try {
+    if (row.id) {
+      await catalogApi.updateSizeDims(props.product.id, row.id, payload)
+    } else {
+      const { data } = await catalogApi.createSizeDims(props.product.id, payload)
+      row.id = data.id
+    }
+  } catch (e) {
+    sizeDimsErr.value = e?.response?.data?.detail ?? 'Failed to save dimensions.'
+  } finally { sizeDimsSaving.value = false }
+}
+
+async function saveAllSizeDims() {
+  for (const row of sizeDimsList.value) await saveSizeDimsRow(row)
+}
+
+function toggleSizeDimsRules(row) {
+  sizeDimsEditRow.value = sizeDimsEditRow.value === row.size ? null : row.size
+  newRuleForm.value = null
+  if (row.id && dimRulesMap.value[row.id] === undefined) loadDimRules(row.id)
+}
+
+async function loadDimRules(sizeDimsId) {
   if (!props.product) return
   try {
-    const { data } = await catalogApi.dimRules(props.product.id, variantId)
-    dimRulesMap.value = { ...dimRulesMap.value, [variantId]: data }
-  } catch { dimRulesMap.value = { ...dimRulesMap.value, [variantId]: [] } }
+    const { data } = await catalogApi.dimRules(props.product.id, sizeDimsId)
+    dimRulesMap.value = { ...dimRulesMap.value, [sizeDimsId]: data }
+  } catch { dimRulesMap.value = { ...dimRulesMap.value, [sizeDimsId]: [] } }
 }
 
-async function addDimRule(variantId) {
+async function addDimRule(row) {
   if (!newRuleForm.value || !props.product) return
+  if (!row.id) await saveSizeDimsRow(row)   // a rule needs a saved size-dims row to attach to
+  if (!row.id) return
   savingRule.value = true
   try {
     const payload = {
@@ -491,54 +518,25 @@ async function addDimRule(variantId) {
       width_in:  newRuleForm.value.width_in  || 0,
       height_in: newRuleForm.value.height_in || 0,
     }
-    const { data } = await catalogApi.createDimRule(props.product.id, variantId, payload)
+    const { data } = await catalogApi.createDimRule(props.product.id, row.id, payload)
     dimRulesMap.value = {
       ...dimRulesMap.value,
-      [variantId]: [...(dimRulesMap.value[variantId] || []), data],
+      [row.id]: [...(dimRulesMap.value[row.id] || []), data],
     }
     newRuleForm.value = null
-  } catch { varErr.value = 'Failed to add rule.' }
+  } catch { sizeDimsErr.value = 'Failed to add rule.' }
   finally { savingRule.value = false }
 }
 
-async function deleteDimRule(variantId, ruleId) {
+async function deleteDimRule(sizeDimsId, ruleId) {
   if (!props.product) return
   try {
-    await catalogApi.deleteDimRule(props.product.id, variantId, ruleId)
+    await catalogApi.deleteDimRule(props.product.id, sizeDimsId, ruleId)
     dimRulesMap.value = {
       ...dimRulesMap.value,
-      [variantId]: (dimRulesMap.value[variantId] || []).filter(r => r.id !== ruleId),
+      [sizeDimsId]: (dimRulesMap.value[sizeDimsId] || []).filter(r => r.id !== ruleId),
     }
-  } catch { varErr.value = 'Failed to delete rule.' }
-}
-
-function copyDimsToAll(sourceId) {
-  const patch = {
-    dim_length_in:          editVData.dim_l     || 0,
-    dim_width_in:           editVData.dim_w     || 0,
-    dim_height_base_in:     editVData.dim_h     || 0,
-    dim_height_per_unit_in: editVData.dim_h_per || 0,
-    dim_height_step:        editVData.dim_h_step || 1,
-    is_stackable:           editVData.is_stackable,
-  }
-  localVariants.value.filter(v => v.id !== sourceId).forEach(v => Object.assign(v, patch))
-}
-
-function saveEditV(v) {
-  const dimFields = props.role !== 'superadmin' ? {
-    dim_length_in:          editVData.dim_l     || 0,
-    dim_width_in:           editVData.dim_w     || 0,
-    dim_height_base_in:     editVData.dim_h     || 0,
-    dim_height_per_unit_in: editVData.dim_h_per || 0,
-    dim_height_step:        editVData.dim_h_step || 1,
-    is_stackable:           editVData.is_stackable,
-  } : {}
-  const patch = props.role === 'superadmin'
-    ? { price: editVData.price, weight_oz: editVData.weight, is_dark: editVData.is_dark }
-    : { cost:  editVData.price, weight_oz: editVData.weight, is_dark: editVData.is_dark, ...dimFields }
-  const idx = localVariants.value.findIndex(e => e.id === v.id)
-  if (idx !== -1) Object.assign(localVariants.value[idx], patch)
-  editVid.value = null
+  } catch { sizeDimsErr.value = 'Failed to delete rule.' }
 }
 
 async function deleteV(v) {
@@ -556,10 +554,7 @@ function startAddV() { showAddMenu.value = true }
 function selectAddMode(mode) {
   addVMode.value    = mode
   showAddMenu.value = false
-  newVData.value    = {
-    value: '', price: '', weight: '', is_dark: false,
-    dim_l: '', dim_w: '', dim_h: '', dim_h_per: '', dim_h_step: 1, is_stackable: true,
-  }
+  newVData.value    = { value: '', price: '', weight: '', is_dark: false }
 }
 
 function cancelAddV() {
@@ -599,6 +594,7 @@ async function submitNewV() {
     }
     existingVariants.value.push(...cloneVariants(created))
     localVariants.value.push(...cloneVariants(created))
+    if (props.role !== 'superadmin') syncSizeDimsRows()
     cancelAddV()
   } catch (e) {
     const d = e?.response?.data
@@ -609,19 +605,9 @@ async function submitNewV() {
 // ── Saving ─────────────────────────────────────────────────────────────────────
 
 function buildVPayload(row) {
-  // row from Step 3 (create) uses globalDims; row from newVForm (edit) has own dim fields
-  const dimFields = props.role !== 'superadmin' ? {
-    dim_length_in:          'dim_l' in row ? (row.dim_l     || 0) : (globalDims.l     || 0),
-    dim_width_in:           'dim_l' in row ? (row.dim_w     || 0) : (globalDims.w     || 0),
-    dim_height_base_in:     'dim_l' in row ? (row.dim_h     || 0) : (globalDims.h     || 0),
-    dim_height_per_unit_in: 'dim_l' in row ? (row.dim_h_per || 0) : (globalDims.h_per || 0),
-    dim_height_step:        'dim_l' in row ? (row.dim_h_step || 1) : (globalDims.h_step || 1),
-    is_stackable:           'dim_l' in row ? row.is_stackable : globalDims.stackable,
-  } : {}
   const base = {
     size: row.opt1 ?? '', color: row.opt2 ?? '',
     weight_oz: row.weight || 0, is_dark: row.is_dark || false,
-    ...dimFields,
   }
   return props.role === 'superadmin'
     ? { ...base, price: row.price || 0, cost: 0 }
@@ -639,6 +625,10 @@ function buildFd() {
   if (form.subcategory) fd.append('subcategory', form.subcategory)
   if (form.badge)       fd.append('badge', form.badge)
   fd.append('is_active', form.is_active ? 'true' : 'false')
+  if (props.role !== 'superadmin') {
+    fd.append('is_stackable', form.is_stackable ? 'true' : 'false')
+    fd.append('is_media_mail_eligible', form.is_media_mail_eligible ? 'true' : 'false')
+  }
   if (props.role === 'superadmin' && form.base_price) fd.append('base_price', form.base_price)
   fd.append('variant1_label', dims.value[0].label || 'Size')
   fd.append('variant2_label', dims.value[1].label || 'Color')
@@ -686,6 +676,23 @@ async function saveCreate() {
       const payloads = selected.map(buildVPayload)
       if (props.role === 'superadmin') await superAdminApi.createVariant(productId, payloads)
       else                             await catalogApi.createVariant(productId, payloads)
+    }
+
+    // Package dims are per size (opt1), shared across colors — the Step 3
+    // bar sets one starting value for every size, refine per size later.
+    if (props.role !== 'superadmin') {
+      await catalogApi.updateProduct(productId, { is_stackable: globalDims.stackable })
+      const sizesUsed = [...new Set(selected.map(r => r.opt1 ?? ''))]
+      for (const size of sizesUsed.length ? sizesUsed : ['']) {
+        await catalogApi.createSizeDims(productId, {
+          size,
+          dim_length_in:          globalDims.l     || 0,
+          dim_width_in:           globalDims.w     || 0,
+          dim_height_base_in:     globalDims.h     || 0,
+          dim_height_per_unit_in: globalDims.h_per || 0,
+          dim_height_step:        globalDims.h_step || 1,
+        })
+      }
     }
     emit('saved')
   } catch (e) {
@@ -1342,10 +1349,20 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                   <input type="file" accept="image/*" class="hidden" @change="onImageChange" />
                 </label>
               </div>
-              <div class="col-span-2">
+              <div class="col-span-2 flex gap-6">
                 <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
                   <input type="checkbox" v-model="form.is_active" class="accent-accent" />
                   Active
+                </label>
+                <label v-if="role !== 'superadmin'" class="flex items-center gap-2 text-sm cursor-pointer select-none"
+                  title="If checked, height compounds with quantity in shipping box calculations. Uncheck for rigid/flat items (e.g. canvas) where extra quantity doesn't add height.">
+                  <input type="checkbox" v-model="form.is_stackable" class="accent-accent" />
+                  Stackable
+                </label>
+                <label v-if="role !== 'superadmin'" class="flex items-center gap-2 text-sm cursor-pointer select-none"
+                  title="Orders made entirely of Media-Mail-eligible products, under your configured weight limit (Shipping Settings → Shipping Options), auto-select USPS Media Mail.">
+                  <input type="checkbox" v-model="form.is_media_mail_eligible" class="accent-accent" />
+                  Media Mail Eligible
                 </label>
               </div>
             </div>
@@ -1383,53 +1400,6 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                   <button @click="applyBulkActive(false)"
                     class="text-xs px-2 py-0.5 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 transition">Hide</button>
                 </div>
-
-                <button @click="showBulkDims = !showBulkDims"
-                  class="text-xs flex items-center gap-1 ml-auto px-2.5 py-1 rounded-lg border transition"
-                  :class="showBulkDims ? 'bg-blue-50 border-blue-200 text-blue-700' : 'border-card-border text-text-secondary hover:border-accent hover:text-accent'">
-                  <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z" stroke-linecap="round" stroke-linejoin="round"/>
-                  </svg>
-                  Dims
-                </button>
-              </div>
-
-              <div v-if="showBulkDims"
-                class="flex flex-wrap items-end gap-3 px-4 py-3 bg-blue-50 rounded-xl border border-blue-100">
-                <div class="flex items-center gap-1">
-                  <span class="text-[11px] text-text-muted">L"</span>
-                  <input v-model="bulkDimBar.l" type="number" step="0.1" min="0" placeholder="12"
-                    class="w-16 rounded-lg border border-card-border px-2 py-1 text-sm bg-white" />
-                </div>
-                <div class="flex items-center gap-1">
-                  <span class="text-[11px] text-text-muted">W"</span>
-                  <input v-model="bulkDimBar.w" type="number" step="0.1" min="0" placeholder="10"
-                    class="w-16 rounded-lg border border-card-border px-2 py-1 text-sm bg-white" />
-                </div>
-                <div class="flex items-center gap-1">
-                  <span class="text-[11px] text-text-muted">H"</span>
-                  <input v-model="bulkDimBar.h" type="number" step="0.1" min="0" placeholder="2"
-                    class="w-16 rounded-lg border border-card-border px-2 py-1 text-sm bg-white" />
-                </div>
-                <div class="flex items-center gap-1">
-                  <span class="text-[11px] text-text-muted">+H"</span>
-                  <input v-model="bulkDimBar.h_per" type="number" step="0.05" min="0" placeholder="0"
-                    class="w-16 rounded-lg border border-card-border px-2 py-1 text-sm bg-white" />
-                </div>
-                <div class="flex items-center gap-1">
-                  <span class="text-[11px] text-text-muted">per</span>
-                  <input v-model.number="bulkDimBar.h_step" type="number" step="1" min="1" placeholder="1"
-                    class="w-12 rounded-lg border border-card-border px-2 py-1 text-sm bg-white" />
-                  <span class="text-[11px] text-text-muted">items</span>
-                </div>
-                <label class="flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer">
-                  <input type="checkbox" v-model="bulkDimBar.stackable" class="accent-accent" />
-                  Stackable
-                </label>
-                <button @click="applyBulkDims"
-                  class="btn-primary text-xs py-1.5 px-4 ml-auto shrink-0">
-                  Apply dims
-                </button>
               </div>
             </template>
 
@@ -1491,6 +1461,120 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
               </div>
             </div>
 
+            <!-- Package Dimensions — per size, shared across colors -->
+            <div v-if="role !== 'superadmin' && sizeDimsList.length" class="rounded-xl border border-card-border overflow-hidden">
+              <div class="px-4 py-2 bg-sidebar-bg border-b border-card-border flex items-center justify-between">
+                <span class="text-xs font-semibold text-text-muted uppercase tracking-wide">Package Dimensions (inches, per {{ v1Label }})</span>
+                <button @click="saveAllSizeDims" :disabled="sizeDimsSaving"
+                  class="btn-primary text-xs py-1 px-3 disabled:opacity-50">
+                  {{ sizeDimsSaving ? 'Saving…' : 'Save' }}
+                </button>
+              </div>
+              <div v-if="sizeDimsErr" class="px-4 py-2 text-xs text-red-600">{{ sizeDimsErr }}</div>
+              <table class="w-full text-sm">
+                <thead class="bg-sidebar-bg text-xs text-text-secondary">
+                  <tr>
+                    <th class="text-left px-3 py-2">{{ v1Label }}</th>
+                    <th class="text-center px-2 py-2">L"</th>
+                    <th class="text-center px-2 py-2">W"</th>
+                    <th class="text-center px-2 py-2">H" (1 unit)</th>
+                    <th class="text-center px-2 py-2">+H"</th>
+                    <th class="text-center px-2 py-2">per items</th>
+                    <th class="px-3 py-2"></th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-card-border">
+                  <template v-for="row in sizeDimsList" :key="row.size">
+                    <tr class="hover:bg-sidebar-bg/40">
+                      <td class="px-3 py-1.5 font-medium">{{ row.size || '—' }}</td>
+                      <td class="px-1.5 py-1">
+                        <input v-model="row.dim_length_in" type="number" step="0.1" min="0" placeholder="12"
+                          class="w-16 rounded border border-card-border px-2 py-1 text-sm text-center" />
+                      </td>
+                      <td class="px-1.5 py-1">
+                        <input v-model="row.dim_width_in" type="number" step="0.1" min="0" placeholder="10"
+                          class="w-16 rounded border border-card-border px-2 py-1 text-sm text-center" />
+                      </td>
+                      <td class="px-1.5 py-1">
+                        <input v-model="row.dim_height_base_in" type="number" step="0.1" min="0" placeholder="2"
+                          class="w-16 rounded border border-card-border px-2 py-1 text-sm text-center" />
+                      </td>
+                      <td class="px-1.5 py-1">
+                        <input v-model="row.dim_height_per_unit_in" type="number" step="0.05" min="0" placeholder="0"
+                          class="w-16 rounded border border-card-border px-2 py-1 text-sm text-center" />
+                      </td>
+                      <td class="px-1.5 py-1">
+                        <input v-model.number="row.dim_height_step" type="number" step="1" min="1" placeholder="1"
+                          class="w-14 rounded border border-card-border px-2 py-1 text-sm text-center" />
+                      </td>
+                      <td class="px-3 py-1.5 text-right">
+                        <button @click="toggleSizeDimsRules(row)" class="text-xs text-accent hover:underline">
+                          {{ sizeDimsEditRow === row.size ? 'Hide rules' : 'Qty rules' }}
+                        </button>
+                      </td>
+                    </tr>
+                    <!-- Quantity-based rules -->
+                    <tr v-if="sizeDimsEditRow === row.size" class="bg-blue-50/60">
+                      <td colspan="7" class="px-4 py-3 space-y-2">
+                        <div class="flex items-center justify-between">
+                          <span class="text-xs font-medium text-text-secondary">Qty-Based Dimension Rules — {{ row.size }}</span>
+                          <button
+                            @click="newRuleForm = newRuleForm ? null : { qty_min: 1, qty_max: '', length_in: '', width_in: '', height_in: '' }"
+                            class="text-xs text-accent hover:underline">
+                            {{ newRuleForm ? 'Cancel' : '+ Add Rule' }}
+                          </button>
+                        </div>
+
+                        <div v-if="row.id && dimRulesMap[row.id]?.length" class="flex flex-wrap gap-1.5">
+                          <div v-for="rule in dimRulesMap[row.id]" :key="rule.id"
+                            class="flex items-center gap-2 text-xs bg-white rounded-lg border border-blue-100 px-2.5 py-1">
+                            <span class="text-text-muted">qty {{ rule.qty_min }}–{{ rule.qty_max ?? '∞' }}:</span>
+                            <span class="font-medium">{{ rule.length_in }}×{{ rule.width_in }}×{{ rule.height_in }}"</span>
+                            <button @click="deleteDimRule(row.id, rule.id)" class="text-red-400 hover:text-red-600 leading-none">✕</button>
+                          </div>
+                        </div>
+                        <div v-else-if="!row.id || dimRulesMap[row.id] !== undefined"
+                          class="text-xs text-text-muted">No quantity rules — formula will be used.</div>
+                        <div v-else class="text-xs text-text-muted animate-pulse">Loading…</div>
+
+                        <div v-if="newRuleForm" class="flex flex-wrap gap-2 items-end p-2 bg-white rounded-lg border border-card-border">
+                          <div>
+                            <label class="text-[10px] text-text-muted block mb-0.5">Qty min</label>
+                            <input v-model.number="newRuleForm.qty_min" type="number" min="1"
+                              class="w-14 rounded border border-card-border px-2 py-1 text-sm" />
+                          </div>
+                          <div>
+                            <label class="text-[10px] text-text-muted block mb-0.5">Qty max (blank=∞)</label>
+                            <input v-model.number="newRuleForm.qty_max" type="number" min="1" placeholder="∞"
+                              class="w-20 rounded border border-card-border px-2 py-1 text-sm" />
+                          </div>
+                          <div>
+                            <label class="text-[10px] text-text-muted block mb-0.5">L"</label>
+                            <input v-model="newRuleForm.length_in" type="number" step="0.1" min="0"
+                              class="w-14 rounded border border-card-border px-2 py-1 text-sm" />
+                          </div>
+                          <div>
+                            <label class="text-[10px] text-text-muted block mb-0.5">W"</label>
+                            <input v-model="newRuleForm.width_in" type="number" step="0.1" min="0"
+                              class="w-14 rounded border border-card-border px-2 py-1 text-sm" />
+                          </div>
+                          <div>
+                            <label class="text-[10px] text-text-muted block mb-0.5">H"</label>
+                            <input v-model="newRuleForm.height_in" type="number" step="0.1" min="0"
+                              class="w-14 rounded border border-card-border px-2 py-1 text-sm" />
+                          </div>
+                          <button @click="addDimRule(row)" :disabled="savingRule"
+                            class="btn-primary text-xs py-1 px-3 disabled:opacity-50">
+                            {{ savingRule ? '…' : 'Add' }}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+
             <!-- Search / filter -->
             <div class="flex items-center gap-2">
               <div class="relative flex-1">
@@ -1526,7 +1610,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                       <th class="text-left px-3 py-2">{{ v1Label }}</th>
                       <th class="text-left px-3 py-2">{{ v2Label }}</th>
                       <th class="text-right px-3 py-2">Price</th>
-                      <th class="text-right px-3 py-2">Weight / Dims</th>
+                      <th class="text-right px-3 py-2">Weight</th>
                       <th class="text-center px-3 py-2">Dark</th>
                       <th class="px-3 py-2"></th>
                     </tr>
@@ -1536,7 +1620,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                       <!-- View row -->
                       <tr v-if="editVid !== v.id"
                         :class="[
-                          showBulkDims && varSel[v.id] ? 'bg-blue-50/40' : 'hover:bg-sidebar-bg/40',
+                          'hover:bg-sidebar-bg/40',
                           !v.is_active && role !== 'superadmin' ? 'opacity-50' : '',
                         ]">
                         <td v-if="role !== 'superadmin'" class="px-3 py-2">
@@ -1548,9 +1632,6 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                         <td class="px-3 py-2 text-right">${{ Number(role === 'superadmin' ? (v.price ?? v.cost) : v.cost).toFixed(2) }}</td>
                         <td class="px-3 py-2 text-right text-text-secondary">
                           {{ v.weight_oz ? v.weight_oz + ' oz' : '—' }}
-                          <div v-if="+v.dim_length_in > 0" class="text-[10px] text-text-muted leading-tight">
-                            {{ v.dim_length_in }}×{{ v.dim_width_in }}×{{ v.dim_height_base_in }}"
-                          </div>
                         </td>
                         <td class="px-3 py-2 text-center text-xs" :class="v.color ? (v.is_dark ? 'text-text-primary' : 'text-text-muted') : 'text-text-muted'">{{ v.color ? (v.is_dark ? 'Dark' : 'Light') : '—' }}</td>
                         <td class="px-3 py-2">
@@ -1587,109 +1668,6 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                             <button @click="saveEditV(v)"
                               class="text-xs text-emerald-600 hover:underline">Save</button>
                             <button @click="cancelEditV" class="text-xs text-text-muted hover:text-text-primary">Cancel</button>
-                          </div>
-                        </td>
-                      </tr>
-                      <!-- Dimension sub-row (PC only) -->
-                      <tr v-if="editVid === v.id && role !== 'superadmin'" class="bg-blue-50/60">
-                        <td :colspan="role !== 'superadmin' ? 7 : 6" class="px-4 py-3 space-y-3">
-                          <!-- Dims fields -->
-                          <div class="flex flex-wrap gap-3 items-end">
-                            <span class="text-xs font-medium text-text-secondary">Package Dimensions (in)</span>
-                            <div>
-                              <label class="text-[10px] text-text-muted block mb-0.5">L</label>
-                              <input v-model="editVData.dim_l" type="number" step="0.1" min="0" placeholder="12"
-                                class="w-16 rounded border border-card-border px-2 py-1 text-sm bg-white" />
-                            </div>
-                            <div>
-                              <label class="text-[10px] text-text-muted block mb-0.5">W</label>
-                              <input v-model="editVData.dim_w" type="number" step="0.1" min="0" placeholder="10"
-                                class="w-16 rounded border border-card-border px-2 py-1 text-sm bg-white" />
-                            </div>
-                            <div>
-                              <label class="text-[10px] text-text-muted block mb-0.5">H (1 unit)</label>
-                              <input v-model="editVData.dim_h" type="number" step="0.1" min="0" placeholder="2"
-                                class="w-16 rounded border border-card-border px-2 py-1 text-sm bg-white" />
-                            </div>
-                            <div>
-                              <label class="text-[10px] text-text-muted block mb-0.5">+H"</label>
-                              <input v-model="editVData.dim_h_per" type="number" step="0.05" min="0" placeholder="0"
-                                class="w-16 rounded border border-card-border px-2 py-1 text-sm bg-white" />
-                            </div>
-                            <div class="flex items-end gap-1">
-                              <div>
-                                <label class="text-[10px] text-text-muted block mb-0.5">per</label>
-                                <input v-model.number="editVData.dim_h_step" type="number" step="1" min="1" placeholder="1"
-                                  class="w-12 rounded border border-card-border px-2 py-1 text-sm bg-white" />
-                              </div>
-                              <span class="text-[11px] text-text-muted pb-1.5">items</span>
-                            </div>
-                            <label class="flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer">
-                              <input type="checkbox" v-model="editVData.is_stackable" class="accent-accent" />
-                              Stackable
-                            </label>
-                            <button @click="copyDimsToAll(v.id)"
-                              class="text-xs text-accent hover:underline ml-auto">
-                              Copy to all variants
-                            </button>
-                          </div>
-
-                          <!-- Quantity-based rules -->
-                          <div class="border-t border-blue-100 pt-2">
-                            <div class="flex items-center justify-between mb-2">
-                              <span class="text-xs font-medium text-text-secondary">Qty-Based Dimension Rules</span>
-                              <button
-                                @click="newRuleForm = newRuleForm ? null : { qty_min: 1, qty_max: '', length_in: '', width_in: '', height_in: '' }"
-                                class="text-xs text-accent hover:underline">
-                                {{ newRuleForm ? 'Cancel' : '+ Add Rule' }}
-                              </button>
-                            </div>
-
-                            <!-- Existing rules -->
-                            <div v-if="dimRulesMap[v.id]?.length" class="flex flex-wrap gap-1.5 mb-2">
-                              <div v-for="rule in dimRulesMap[v.id]" :key="rule.id"
-                                class="flex items-center gap-2 text-xs bg-white rounded-lg border border-blue-100 px-2.5 py-1">
-                                <span class="text-text-muted">qty {{ rule.qty_min }}–{{ rule.qty_max ?? '∞' }}:</span>
-                                <span class="font-medium">{{ rule.length_in }}×{{ rule.width_in }}×{{ rule.height_in }}"</span>
-                                <button @click="deleteDimRule(v.id, rule.id)" class="text-red-400 hover:text-red-600 leading-none">✕</button>
-                              </div>
-                            </div>
-                            <div v-else-if="dimRulesMap[v.id] !== undefined"
-                              class="text-xs text-text-muted mb-2">No quantity rules — formula will be used.</div>
-                            <div v-else class="text-xs text-text-muted mb-2 animate-pulse">Loading…</div>
-
-                            <!-- New rule form -->
-                            <div v-if="newRuleForm" class="flex flex-wrap gap-2 items-end p-2 bg-white rounded-lg border border-card-border">
-                              <div>
-                                <label class="text-[10px] text-text-muted block mb-0.5">Qty min</label>
-                                <input v-model.number="newRuleForm.qty_min" type="number" min="1"
-                                  class="w-14 rounded border border-card-border px-2 py-1 text-sm" />
-                              </div>
-                              <div>
-                                <label class="text-[10px] text-text-muted block mb-0.5">Qty max (blank=∞)</label>
-                                <input v-model.number="newRuleForm.qty_max" type="number" min="1" placeholder="∞"
-                                  class="w-20 rounded border border-card-border px-2 py-1 text-sm" />
-                              </div>
-                              <div>
-                                <label class="text-[10px] text-text-muted block mb-0.5">L"</label>
-                                <input v-model="newRuleForm.length_in" type="number" step="0.1" min="0"
-                                  class="w-14 rounded border border-card-border px-2 py-1 text-sm" />
-                              </div>
-                              <div>
-                                <label class="text-[10px] text-text-muted block mb-0.5">W"</label>
-                                <input v-model="newRuleForm.width_in" type="number" step="0.1" min="0"
-                                  class="w-14 rounded border border-card-border px-2 py-1 text-sm" />
-                              </div>
-                              <div>
-                                <label class="text-[10px] text-text-muted block mb-0.5">H"</label>
-                                <input v-model="newRuleForm.height_in" type="number" step="0.1" min="0"
-                                  class="w-14 rounded border border-card-border px-2 py-1 text-sm" />
-                              </div>
-                              <button @click="addDimRule(v.id)" :disabled="savingRule"
-                                class="btn-primary text-xs py-1 px-3 disabled:opacity-50">
-                                {{ savingRule ? '…' : 'Add' }}
-                              </button>
-                            </div>
                           </div>
                         </td>
                       </tr>
@@ -1757,18 +1735,6 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                     <input type="checkbox" v-model="newVData.is_dark" class="accent-accent" />
                     <span class="text-xs text-text-secondary">Dark garment</span>
                   </label>
-                  <div v-if="role !== 'superadmin'" class="flex flex-wrap gap-3 items-end pt-1 border-t border-card-border">
-                    <span class="text-xs text-text-muted w-full">Package Dims (in)</span>
-                    <div v-for="(lbl, key) in { dim_l: 'L', dim_w: 'W', dim_h: 'H', dim_h_per: '+H/unit' }" :key="key">
-                      <label class="text-[10px] text-text-muted block mb-0.5">{{ lbl }}</label>
-                      <input v-model="newVData[key]" type="number" step="0.1" min="0"
-                        class="w-16 rounded-lg border border-card-border px-2 py-1 text-sm" />
-                    </div>
-                    <label class="flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer">
-                      <input type="checkbox" v-model="newVData.is_stackable" class="accent-accent" />
-                      Stackable
-                    </label>
-                  </div>
                   <div class="flex gap-2">
                     <button @click="cancelAddV" class="btn-secondary text-xs flex-1">Cancel</button>
                     <button @click="submitNewV" :disabled="addingV || !newVData.price || !newVData.value"

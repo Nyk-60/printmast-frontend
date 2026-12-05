@@ -2,6 +2,7 @@
 import { ref, reactive, onMounted, onUnmounted, computed, watch } from 'vue'
 import { productionApi, ordersApi } from '@/api/endpoints'
 import { confirmDialog } from '@/composables/useConfirm'
+import { showToast } from '@/composables/useToast'
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
@@ -9,7 +10,6 @@ const batches      = ref([])
 const queue        = ref([])
 const loading      = ref(true)
 const error        = ref('')
-const success      = ref('')
 const expandedId   = ref(null)
 
 // ── Load data ─────────────────────────────────────────────────────────────────
@@ -54,11 +54,14 @@ async function refreshRunning() {
 
 onMounted(() => {
   loadAll()
+  loadBatchDefaults()
   pollTimer = setInterval(refreshRunning, 4000)
 })
 onUnmounted(() => clearInterval(pollTimer))
 
 // ── Create batch modal ────────────────────────────────────────────────────────
+
+const SHEET_LENGTH_OPTIONS = [50, 100, 150, 200, 220, 250, 270, 300, 320, 350, 370, 400]
 
 const createModal   = ref(false)
 const selectedOrders = ref([])
@@ -74,13 +77,43 @@ const createError    = ref('')
 const preflightReport  = ref(null)
 const preflightLoading = ref(false)
 
+// Print-center-wide default sheet length, pre-filled on every new batch —
+// saved once from the small settings panel instead of re-picked each time.
+const batchDefaults       = reactive({ default_gang_sheet_length_inches: 200 })
+const batchSettingsOpen   = ref(false)
+const savingBatchDefaults = ref(false)
+
+async function loadBatchDefaults() {
+  try {
+    const { data } = await productionApi.getBatchDefaults()
+    batchDefaults.default_gang_sheet_length_inches = data.default_gang_sheet_length_inches
+  } catch { /* keep the built-in fallback (200) */ }
+}
+
+async function saveBatchDefaults() {
+  savingBatchDefaults.value = true
+  try {
+    await productionApi.saveBatchDefaults({
+      default_gang_sheet_length_inches: batchForm.sheet_length_inches,
+    })
+    batchDefaults.default_gang_sheet_length_inches = batchForm.sheet_length_inches
+    batchSettingsOpen.value = false
+  } catch {
+    createError.value = 'Could not save the default.'
+  } finally {
+    savingBatchDefaults.value = false
+  }
+}
+
 watch(selectedOrders, () => { preflightReport.value = null }, { deep: true })
 
 function openCreate() {
   selectedOrders.value  = []
   batchForm.name        = ''
+  batchForm.sheet_length_inches = batchDefaults.default_gang_sheet_length_inches
   createError.value     = ''
   preflightReport.value = null
+  batchSettingsOpen.value = false
   createModal.value     = true
 }
 
@@ -138,8 +171,8 @@ async function submitBatch(skipInvalid = false) {
       skip_invalid:        skipInvalid,
     })
     const left = data.left_out?.length ?? 0
-    success.value = 'Batch created — labels are being bought now' +
-      (left ? `; ${left} order(s) with problems were left out and stay in the queue.` : '.')
+    showToast('Batch created — labels are being bought now' +
+      (left ? `; ${left} order(s) with problems were left out and stay in the queue.` : '.'))
     createModal.value = false
     await loadAll()
     const created = batches.value.find(b => b.id === data.id)
@@ -163,7 +196,7 @@ async function completeBatch(batch) {
   error.value        = ''
   try {
     await productionApi.completeBatch(batch.id)
-    success.value = 'Batch completed. Orders marked as Shipped.'
+    showToast('Batch completed. Orders marked as Shipped.')
     loadAll()
   } catch {
     error.value = 'Failed to complete batch.'
@@ -389,10 +422,6 @@ function mediaUrl(path) {
 
     <!-- Feedback -->
     <div v-if="error"   class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{{ error }}</div>
-    <div v-if="success" class="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-700 flex justify-between">
-      {{ success }}
-      <button @click="success = ''" class="text-emerald-500">✕</button>
-    </div>
 
     <!-- Production queue -->
     <div class="card p-4">
@@ -545,13 +574,19 @@ function mediaUrl(path) {
 
               <!-- Order slips -->
               <div v-if="batchDetail.slip_pdfs?.length">
-                <div class="text-sm font-medium mb-2">Order Slips ({{ batchDetail.slip_pdfs.length }})</div>
+                <div class="text-sm font-medium mb-2 flex items-center gap-2">
+                  <span>Order Slips ({{ batchDetail.slip_pdfs.length }})</span>
+                  <button v-if="batchDetail.status === 'ready'"
+                    @click="runBatchAction(batchDetail, 'rebuild')" :disabled="!!actionBusy"
+                    class="text-xs text-accent hover:underline font-medium">Rebuild (free)</button>
+                </div>
                 <div class="flex flex-wrap gap-2">
                   <a v-for="slip in batchDetail.slip_pdfs" :key="slip.id"
                     :href="mediaUrl(slip.file)" target="_blank"
                     class="flex items-center gap-2 px-3 py-2 rounded-lg border border-card-border hover:border-accent/50 transition text-xs">
                     <span>📄</span>
-                    <span>Sheet {{ slip.sheet_number }} — Order Slip PDF</span>
+                    <span v-if="slip.sheet_number">Sheet {{ slip.sheet_number }} — Order Slip PDF</span>
+                    <span v-else>Design-Free Order — Order Slip PDF</span>
                   </a>
                 </div>
               </div>
@@ -636,7 +671,27 @@ function mediaUrl(path) {
       <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
         <div class="flex items-center justify-between px-5 py-4 border-b border-card-border">
           <h3 class="font-semibold">Create Production Batch</h3>
-          <button @click="createModal = false" class="text-text-muted hover:text-text-primary">✕</button>
+          <div class="flex items-center gap-3">
+            <button @click="batchSettingsOpen = !batchSettingsOpen" title="Batch defaults"
+              class="text-text-muted hover:text-text-primary text-sm">⚙</button>
+            <button @click="createModal = false" class="text-text-muted hover:text-text-primary">✕</button>
+          </div>
+        </div>
+
+        <div v-if="batchSettingsOpen" class="px-5 py-4 border-b border-card-border bg-sidebar-bg space-y-2">
+          <div class="text-xs font-medium text-text-secondary">Batch defaults</div>
+          <div class="flex items-center gap-2">
+            <label class="text-xs text-text-secondary">Default sheet length</label>
+            <select v-model="batchForm.sheet_length_inches"
+              class="rounded-lg border border-card-border px-2 py-1 text-sm">
+              <option v-for="l in SHEET_LENGTH_OPTIONS" :key="l" :value="l">{{ l }}"</option>
+            </select>
+            <button @click="saveBatchDefaults" :disabled="savingBatchDefaults"
+              class="text-xs text-accent hover:underline font-medium">
+              {{ savingBatchDefaults ? 'Saving…' : 'Save as default' }}
+            </button>
+          </div>
+          <div class="text-xs text-text-muted">More batch settings can be added here later.</div>
         </div>
 
         <div class="flex-1 overflow-y-auto p-5 space-y-5">
@@ -694,7 +749,7 @@ function mediaUrl(path) {
               <label class="text-xs text-text-secondary block mb-1">Sheet Length (inches)</label>
               <select v-model="batchForm.sheet_length_inches"
                 class="w-full rounded-lg border border-card-border px-3 py-2 text-sm">
-                <option v-for="l in [100, 200, 250, 300, 350, 400]" :key="l" :value="l">{{ l }}"</option>
+                <option v-for="l in SHEET_LENGTH_OPTIONS" :key="l" :value="l">{{ l }}"</option>
               </select>
             </div>
             <div>

@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { catalogApi } from '@/api/endpoints'
 import ProductFormModal from '@/components/catalog/ProductFormModal.vue'
 import { confirmDialog } from '@/composables/useConfirm'
+import { showToast } from '@/composables/useToast'
 import iconDownload from '@/assets/icons/download-catalog.png'
 
 // ── Tab ───────────────────────────────────────────────────────────────────────
@@ -15,7 +16,6 @@ function switchTab(t) {
 
 // ── Feedback ──────────────────────────────────────────────────────────────────
 const error   = ref('')
-const success = ref('')
 
 // ── Badge ─────────────────────────────────────────────────────────────────────
 const badgeCls   = b => ({ popular: 'bg-blue-100 text-blue-700', new: 'bg-emerald-100 text-emerald-700', bestseller: 'bg-amber-100 text-amber-700' }[b] ?? '')
@@ -76,7 +76,7 @@ async function deleteProduct(product) {
   if (!(await confirmDialog({ title: `Delete "${product.name}"?`, danger: true }))) return
   try {
     await catalogApi.deleteProduct(product.id)
-    success.value    = 'Product deleted.'
+    showToast('Product deleted.')
     myProducts.value = myProducts.value.filter(p => p.id !== product.id)
   } catch { error.value = 'Delete failed.' }
 }
@@ -194,7 +194,7 @@ async function openEdit(product) {
 
 function onSaved() {
   showModal.value = false
-  success.value   = modalMode.value === 'create' ? 'Product created.' : 'Product updated.'
+  showToast(modalMode.value === 'create' ? 'Product created.' : 'Product updated.')
   loadMyCatalog()
 }
 
@@ -366,7 +366,7 @@ async function submitAdopt() {
       })),
     ]
     await catalogApi.adoptProduct(adoptSrc.value.id, { variants })
-    success.value    = `"${adoptSrc.value.name}" added to your catalog.`
+    showToast(`"${adoptSrc.value.name}" added to your catalog.`)
     adoptModal.value = false
     tab.value        = 'my-catalog'
     loadMyCatalog()
@@ -418,9 +418,6 @@ async function downloadQuoteCatalog() {
 
     <!-- Feedback -->
     <div v-if="error"   class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{{ error }}</div>
-    <div v-if="success" class="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-700 flex justify-between">
-      {{ success }}<button @click="success = ''" class="text-emerald-500 ml-3">✕</button>
-    </div>
 
     <!-- Tab bar -->
     <div class="flex gap-1 border-b border-card-border">
