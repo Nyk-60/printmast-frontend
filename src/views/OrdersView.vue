@@ -1,19 +1,26 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import { ordersApi, catalogApi, shippingApi } from '@/api/endpoints'
+import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { ordersApi, catalogApi, shippingApi, canvaApi, customDesignApi } from '@/api/endpoints'
 import ReshipRequestModal from './orders/ReshipRequestModal.vue'
+import OdometerNumber from '@/components/ui/OdometerNumber.vue'
 import { confirmDialog } from '@/composables/useConfirm'
+import { showToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import { carrierMeta } from '@/utils/carriers'
 import iconBuyerNote from '@/assets/icons/buyer-note.png'
 import iconInternalNote from '@/assets/icons/internal-note.png'
 import iconGiftNote from '@/assets/icons/gift-note.png'
+import iconMagicWand from '@/assets/icons/magic-wand.png'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
+const { t } = useI18n()
 const auth = useAuthStore()
+const route = useRoute()
 
-const ACTIVE_STATUSES = ['new', 'matching', 'ready', 'sent_to_print', 'in_production']
+const ACTIVE_STATUSES = ['new', 'matching', 'ready', 'sent_to_print', 'in_progress', 'in_production']
 const NEW_ORDER_STATUSES = ['new', 'matching', 'ready'] // not yet sent to print — gift/remove only make sense before this
 const RESHIPPABLE_STATUSES = ['shipped', 'delivered']
 const reshipModalOrder = ref(null)
@@ -27,6 +34,10 @@ const STATUS_CLS = {
   matching:      'bg-amber-100 text-amber-800',
   ready:         'bg-blue-100 text-blue-800',
   sent_to_print: 'bg-purple-100 text-purple-800',
+  // A batch has claimed the order (recall is no longer possible) but hasn't
+  // finished building sheets yet — shown identically to In Production,
+  // since from here there's no meaningful difference for the sub-user.
+  in_progress:   'bg-indigo-100 text-indigo-800',
   in_production: 'bg-indigo-100 text-indigo-800',
   shipped:       'bg-emerald-100 text-emerald-800',
   delivered:     'bg-emerald-100 text-emerald-800',
@@ -34,30 +45,35 @@ const STATUS_CLS = {
   refunded:      'bg-orange-100 text-orange-700',
 }
 
-const STATUS_LABEL = {
-  new: 'New', matching: 'Matching', ready: 'Ready',
-  sent_to_print: 'Sent to Print', in_production: 'In Production',
-  shipped: 'Shipped', delivered: 'Delivered',
-  cancelled: 'Cancelled', refunded: 'Refunded',
-}
+const STATUS_LABEL = computed(() => ({
+  new: t('orders.statusLabels.new'), matching: t('orders.statusLabels.matching'), ready: t('orders.statusLabels.ready'),
+  sent_to_print: t('orders.statusLabels.sentToPrint'), in_progress: t('orders.statusLabels.inProduction'), in_production: t('orders.statusLabels.inProduction'),
+  shipped: t('orders.statusLabels.shipped'), delivered: t('orders.statusLabels.delivered'),
+  cancelled: t('orders.statusLabels.cancelled'), refunded: t('orders.statusLabels.refunded'),
+}))
 
 // Sub-filters for the New Orders tab
 // key maps to backend params via buildSubFilterParams()
-const NEW_ORDER_FILTERS = [
-  { key: '',           label: 'All' },
-  { key: 'unmatched',  label: 'Unmatched' },
-  { key: 'matched',    label: 'Matched' },
-  { key: 'no_design',  label: 'No Design' },
-  { key: 'has_design', label: 'Has Design' },
-  { key: 'ready',      label: 'Ready' },
-]
+const NEW_ORDER_FILTERS = computed(() => [
+  { key: '',           label: t('orders.subFilters.all') },
+  { key: 'unmatched',  label: t('orders.subFilters.unmatched') },
+  { key: 'matched',    label: t('orders.subFilters.matched') },
+  { key: 'no_design',  label: t('orders.subFilters.noDesign') },
+  { key: 'has_design', label: t('orders.subFilters.hasDesign') },
+  { key: 'tagged',     label: t('orders.subFilters.tagged') },
+  { key: 'ready',      label: t('orders.subFilters.ready') },
+])
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
-const mainTab     = ref('new_orders')
+// 'all' is a virtual tab, not one of the clickable tab buttons — it's only
+// reached via the sidebar's global order search (see Sidebar.vue), and
+// means "every status, ignore the usual tab filter" (see get_queryset()).
+const VALID_TABS  = ['new_orders', 'ready_for_print', 'in_production', 'completed']
+const mainTab     = ref(route.query.tab === 'all' ? 'all' : (VALID_TABS.includes(route.query.tab) ? route.query.tab : 'new_orders'))
 const subFilter   = ref('')
 const storeFilter = ref('')
-const searchQ     = ref('')
+const searchQ     = ref(mainTab.value === 'all' ? (route.query.search || '') : '')
 const page        = ref(1)
 const PAGE_SIZE_KEY = 'orders_page_size'
 const PAGE_SIZE_OPTIONS = [25, 50, 100]
@@ -84,10 +100,13 @@ async function copyWithToast(text, label, event) {
   setTimeout(() => { copyToast.value.visible = false }, 1200)
 }
 function copyOrderNumber(order, event) {
-  copyWithToast(order.external_order_number || order.shipstation_order_number || '', 'Order # copied!', event)
+  copyWithToast(order.external_order_number || order.shipstation_order_number || '', t('orders.toast.orderNumberCopied'), event)
 }
 function copyBuyerName(order, event) {
-  copyWithToast(order.ship_to_name || order.customer_name || '', 'Buyer name copied!', event)
+  copyWithToast(order.ship_to_name || order.customer_name || '', t('orders.toast.buyerNameCopied'), event)
+}
+function copyTrackingNumber(trackingNumber, event) {
+  copyWithToast(trackingNumber || '', t('orders.toast.trackingNumberCopied'), event)
 }
 
 // Surfaces a failed ShipStation push (apps/orders/views.py::_sync_to_shipstation):
@@ -97,7 +116,7 @@ function copyBuyerName(order, event) {
 function _applySyncResult(order, data) {
   order.shipstation_sync_error = data?.shipstation_sync_error || ''
   if (order.shipstation_sync_error) {
-    actionError.value = `Saved, but failed to sync to ShipStation: ${order.shipstation_sync_error}`
+    actionError.value = t('orders.errors.syncedButFailed', { error: order.shipstation_sync_error })
   }
 }
 
@@ -143,10 +162,10 @@ async function retrySync(order) {
     const { data } = await ordersApi.resyncShipstation(order.id)
     order.shipstation_sync_error = data.shipstation_sync_error || ''
     if (order.shipstation_sync_error) {
-      actionError.value = `Still failing to sync to ShipStation: ${order.shipstation_sync_error}`
+      actionError.value = t('orders.errors.stillFailingSync', { error: order.shipstation_sync_error })
     }
   } catch (e) {
-    actionError.value = e?.response?.data?.detail ?? 'Retry failed.'
+    actionError.value = e?.response?.data?.detail ?? t('orders.errors.retryFailed')
   } finally {
     resyncingOrderId.value = null
   }
@@ -214,7 +233,7 @@ async function saveBuyerNote(order) {
     _applySyncResult(order, data)
     editingBuyerNoteId.value = null
   } catch {
-    actionError.value = 'Failed to save buyer note.'
+    actionError.value = t('orders.errors.failedToSaveBuyerNote')
   } finally {
     buyerNoteSaving.value = false
   }
@@ -239,7 +258,7 @@ async function saveInternalNote(order) {
     _applySyncResult(order, data)
     editingInternalNoteId.value = null
   } catch {
-    actionError.value = 'Failed to save internal note.'
+    actionError.value = t('orders.errors.failedToSaveInternalNote')
   } finally {
     internalNoteSaving.value = false
   }
@@ -270,7 +289,7 @@ async function saveGiftMessage(order) {
     _applySyncResult(order, data)
     editingGiftId.value = null
   } catch {
-    actionError.value = 'Failed to save gift message.'
+    actionError.value = t('orders.errors.failedToSaveGiftMessage')
   } finally {
     giftSaving.value = false
   }
@@ -292,7 +311,7 @@ async function toggleGift(order) {
       editingGiftId.value = null
     }
   } catch {
-    actionError.value = 'Failed to update gift status.'
+    actionError.value = t('orders.errors.failedToUpdateGiftStatus')
   }
 }
 
@@ -312,7 +331,7 @@ async function savePersonalization(order, item) {
     _applySyncResult(order, data)
     editingPersonalizationId.value = null
   } catch {
-    actionError.value = 'Failed to save personalization.'
+    actionError.value = t('orders.errors.failedToSavePersonalization')
   } finally {
     personalizationSaving.value = false
   }
@@ -329,7 +348,7 @@ async function toggleDesignFree(order, item) {
     const { data } = await ordersApi.setDesignFree(order.id, item.id, !item.is_design_free)
     item.is_design_free = data.is_design_free
   } catch {
-    actionError.value = 'Could not update the design-free flag.'
+    actionError.value = t('orders.errors.failedToUpdateDesignFree')
   } finally {
     designFreeSaving.value = null
   }
@@ -377,7 +396,7 @@ async function setOrderTag(order, tagId) {
     const { data } = await ordersApi.setTag(order.id, tagId)
     order.tag = data || null
   } catch {
-    actionError.value = 'Failed to update tag.'
+    actionError.value = t('orders.errors.failedToUpdateTag')
   }
 }
 
@@ -405,7 +424,7 @@ async function createTag() {
     newTagName.value  = ''
     newTagColor.value = '#6b7280'
   } catch (e) {
-    tagError.value = e?.response?.data?.detail ?? 'Failed to create tag.'
+    tagError.value = e?.response?.data?.detail ?? t('orders.errors.failedToCreateTag')
   } finally {
     tagSaving.value = false
   }
@@ -413,16 +432,16 @@ async function createTag() {
 
 async function removeTag(tag) {
   if (!(await confirmDialog({
-    title: `Delete tag "${tag.name}"?`,
-    message: 'Any orders currently using this tag will have it cleared.',
+    title: t('orders.confirm.deleteTagTitle', { name: tag.name }),
+    message: t('orders.confirm.deleteTagMessage'),
     danger: true,
   }))) return
   try {
     await ordersApi.deleteTag(tag.id)
-    availableTags.value = availableTags.value.filter(t => t.id !== tag.id)
+    availableTags.value = availableTags.value.filter(tg => tg.id !== tag.id)
     orders.value.forEach(o => { if (o.tag?.id === tag.id) o.tag = null })
   } catch {
-    tagError.value = 'Failed to delete tag.'
+    tagError.value = t('orders.errors.failedToDeleteTag')
   }
 }
 
@@ -430,6 +449,9 @@ async function removeTag(tag) {
 const nowTick = ref(Date.now())
 let nowTickInterval = null
 
+// Time since the order dropped on the marketplace (order.ordered_at =
+// ShipStation's own orderDate). Color is an urgency cue, not just decoration:
+// green under a day, amber once it's been a full day, red past that.
 function timeSinceOrder(order) {
   if (!order.ordered_at) return ''
   const diffMs = nowTick.value - new Date(order.ordered_at).getTime()
@@ -437,9 +459,18 @@ function timeSinceOrder(order) {
   const mins  = Math.floor(diffMs / 60000)
   const hours = Math.floor(mins / 60)
   const days  = Math.floor(hours / 24)
-  if (days > 0)  return `${days}d ${hours % 24}h`
-  if (hours > 0) return `${hours}h ${mins % 60}m`
-  return `${mins}m`
+  if (days >= 1)  return t('orders.time.days', { n: days }, days)
+  if (hours >= 1) return t('orders.time.hours', { n: hours }, hours)
+  return t('orders.time.minutes', { n: mins }, mins)
+}
+
+function timeSinceOrderClass(order) {
+  if (!order.ordered_at) return ''
+  const diffMs = nowTick.value - new Date(order.ordered_at).getTime()
+  const days = Math.floor(diffMs / 3600000 / 24)
+  if (days >= 2) return 'text-red-600'
+  if (days >= 1) return 'text-amber-600'
+  return 'text-emerald-600'
 }
 
 // ── Per-item editing ─────────────────────────────────────────────────────────
@@ -488,7 +519,7 @@ async function cloneItem(order, item) {
     _applyCostFields(order, data)
     _pollForRate(order)
   } catch (e) {
-    actionError.value = e?.response?.data?.detail ?? 'Failed to clone item.'
+    actionError.value = e?.response?.data?.detail ?? t('orders.errors.failedToCloneItem')
   } finally {
     cloningItemId.value = null
   }
@@ -505,8 +536,8 @@ function canDeleteItem(order, item) {
 async function deleteItem(order, item) {
   itemMenuOpenId.value = null
   if (!(await confirmDialog({
-    title: `Remove "${item.raw_product_name}"?`,
-    message: 'This also removes it from ShipStation.',
+    title: t('orders.confirm.removeItemTitle', { name: item.raw_product_name }),
+    message: t('orders.confirm.removeItemMessage'),
     danger: true,
   }))) return
   deletingItemId.value = item.id
@@ -519,7 +550,7 @@ async function deleteItem(order, item) {
     _applyCostFields(order, data)
     _pollForRate(order)
   } catch (e) {
-    actionError.value = e?.response?.data?.detail ?? 'Failed to delete item.'
+    actionError.value = e?.response?.data?.detail ?? t('orders.errors.failedToDeleteItem')
   } finally {
     deletingItemId.value = null
   }
@@ -547,7 +578,7 @@ async function saveSku(order, item) {
     _applySyncResult(order, data)
     delete skuDraft.value[item.id]
   } catch (e) {
-    actionError.value = e?.response?.data?.detail || 'Failed to update SKU.'
+    actionError.value = e?.response?.data?.detail || t('orders.errors.failedToUpdateSku')
   } finally {
     skuSaving.value = null
   }
@@ -556,7 +587,7 @@ async function saveSku(order, item) {
 async function saveQuantity(order, item) {
   const qty = Number(quantityDraft.value[item.id])
   if (!Number.isInteger(qty) || qty < 1) {
-    actionError.value = 'Quantity must be a positive whole number.'
+    actionError.value = t('orders.item.quantityMustBePositive')
     return
   }
   quantitySaving.value = item.id
@@ -569,7 +600,7 @@ async function saveQuantity(order, item) {
     _pollForRate(order)
     delete quantityDraft.value[item.id]
   } catch (e) {
-    actionError.value = e?.response?.data?.detail || 'Failed to update quantity.'
+    actionError.value = e?.response?.data?.detail || t('orders.errors.failedToUpdateQuantity')
   } finally {
     quantitySaving.value = null
   }
@@ -585,29 +616,21 @@ async function replaceItemImage(order, item, file) {
     item.display_image_url = data.display_image_url
     item.image_url = data.image_url
   } catch {
-    actionError.value = 'Image upload failed.'
+    actionError.value = t('orders.errors.imageUploadFailed')
   }
 }
 
 // ── Design upload (inline panel) ─────────────────────────────────────────────
 
 const CHECKER_BG = {
-  backgroundColor: '#c0c0c0',
-  backgroundImage: [
-    'linear-gradient(45deg,#a0a0a0 25%,transparent 25%)',
-    'linear-gradient(-45deg,#a0a0a0 25%,transparent 25%)',
-    'linear-gradient(45deg,transparent 75%,#a0a0a0 75%)',
-    'linear-gradient(-45deg,transparent 75%,#a0a0a0 75%)',
-  ].join(','),
-  backgroundSize: '12px 12px',
-  backgroundPosition: '0 0,0 6px,6px -6px,-6px 0px',
+  backgroundColor: '#049900',
 }
 
-const COLOR_GROUPS = [
-  { value: 'all',   label: 'All Shirts' },
-  { value: 'dark',  label: 'Dark Shirts' },
-  { value: 'light', label: 'Light Shirts' },
-]
+const COLOR_GROUPS = computed(() => [
+  { value: 'all',   label: t('orders.colorGroups.allShirts') },
+  { value: 'dark',  label: t('orders.colorGroups.darkShirts') },
+  { value: 'light', label: t('orders.colorGroups.lightShirts') },
+])
 
 function sortedProductColors(item) {
   return [...(item.pc_product_colors || [])].sort((a, b) => a.name.localeCompare(b.name))
@@ -665,12 +688,16 @@ const activeItemForPicker = computed(() => {
 })
 
 function colorSummaryLabel(draft) {
-  if (draft.color_scope === 'all')   return 'All'
-  if (draft.color_scope === 'dark')  return 'Dark'
-  if (draft.color_scope === 'light') return 'Light'
+  if (draft.color_scope === 'all')   return t('orders.design.allShirts')
+  if (draft.color_scope === 'dark')  return t('orders.design.darkShirts')
+  if (draft.color_scope === 'light') return t('orders.design.lightShirts')
   if (draft.specific_colors.length === 1) return draft.specific_colors[0]
-  if (draft.specific_colors.length > 1)   return `${draft.specific_colors.length} colors`
-  return 'Select colors'
+  if (draft.specific_colors.length > 1)   return t('orders.design.numberOfColors', { count: draft.specific_colors.length })
+  return t('orders.design.selectColor')
+}
+
+function areaSummaryLabel(draft) {
+  return draft.print_area_name || t('orders.design.selectArea')
 }
 
 function isColorChecked(item, draft, colorName) {
@@ -745,12 +772,16 @@ function isColorBlockedByOthers(item, draft, colorName, colorIsDark) {
 
 function selectColorGroup(draft, value) {
   if (draft.color_scope === value) {
-    // clicking the active group again clears the selection
+    // clicking the active group again clears the selection and drops into
+    // specific-color mode — keep the popover open so the checkboxes below stay reachable
     draft.color_scope     = 'specific'
     draft.specific_colors = []
   } else {
+    // All/Dark/Light are mutually exclusive — one fully decides the choice,
+    // so close the popover immediately instead of waiting for an outside click
     draft.color_scope     = value
     draft.specific_colors = []
+    draftPickerOpenId.value = null
   }
 }
 
@@ -776,6 +807,42 @@ const itemDrafts     = ref({})  // { [itemId]: { drafts: [], saving: false } }
 const dragOverTarget = ref(null) // 'add-{itemId}' | 'draft-{_id}'
 let   _draftSeq      = 0
 
+// Anchored "has surrounding transparent space" warning (Auto-Trim off) — a
+// badge pinned to the corner of the design card that was just uploaded, not
+// a page-level toast, so it reads right where the upload happened. The
+// design strip scrolls horizontally (overflow-x: auto), which per the CSS
+// spec forces overflow-y to clip too — an absolutely-positioned popup
+// nested inside it would get cut off above the card. Rendered instead as a
+// viewport-fixed element (via Teleport) at coordinates computed from the
+// card's own position, so it escapes that clipping entirely.
+const designWarnings = ref([]) // [{ key, message, top, left, placement: 'right'|'left' }]
+const DESIGN_WARNING_POPUP_WIDTH = 240
+
+function _showDesignWarning(itemId, printAreaName, message, attemptsLeft = 10) {
+  const key = `${itemId}:${printAreaName}:${Date.now()}`
+  nextTick(() => {
+    const el = document.querySelector(`[data-design-card="${itemId}:${printAreaName}"]`)
+    if (!el) {
+      // The card this anchors to may not have reached the DOM yet (it's
+      // added to item.designs in the same tick this was called from, but a
+      // second re-render — e.g. once cancelDraft() removes the finished
+      // draft — can still be pending). Retry a few times before giving up.
+      if (attemptsLeft > 0) setTimeout(() => _showDesignWarning(itemId, printAreaName, message, attemptsLeft - 1), 100)
+      return
+    }
+    const rect = el.getBoundingClientRect()
+    const placement = (rect.right + DESIGN_WARNING_POPUP_WIDTH > window.innerWidth) ? 'left' : 'right'
+    designWarnings.value.push({
+      key, message, placement,
+      top: rect.top,
+      left: placement === 'right' ? rect.right : rect.left,
+    })
+    setTimeout(() => {
+      designWarnings.value = designWarnings.value.filter(w => w.key !== key)
+    }, 7000)
+  })
+}
+
 function _getDrafts(itemId) { return itemDrafts.value[itemId]?.drafts || [] }
 function _getSaving(itemId) { return itemDrafts.value[itemId]?.saving || false }
 function _ensureBucket(itemId) {
@@ -783,37 +850,21 @@ function _ensureBucket(itemId) {
   return itemDrafts.value[itemId]
 }
 
-// Determine the best (area, scope) default for the next draft, based on what's already
-// claimed by saved designs and other pending drafts. Uses isScopeBlocked so all conflict
-// rules (specific-color dark/light classification, etc.) are respected.
-function _nextSmartDefault(item) {
-  const areas = item.available_print_areas || []
-  if (!areas.length) return { areaName: 'Front', scope: 'all' }
-
-  for (const area of areas) {
-    if (isPrintAreaFull(item, area.name)) continue
-    // Probe with a temporary draft id that won't match any real draft
-    const probe = { _id: -1, print_area_name: area.name, color_scope: 'all', specific_colors: [] }
-    if (!isScopeBlocked(item, probe, 'all'))   return { areaName: area.name, scope: 'all' }
-    if (!isScopeBlocked(item, probe, 'dark'))  return { areaName: area.name, scope: 'dark' }
-    if (!isScopeBlocked(item, probe, 'light')) return { areaName: area.name, scope: 'light' }
-  }
-  // All areas full — return first area (user will see conflict indicators)
-  return { areaName: areas[0]?.name || 'Front', scope: 'all' }
-}
-
-function _makeDraft(item, file) {
+// Only the very first design on an item, uploaded alone (not as part of a
+// multi-file drop), gets a default area/scope (Front + All Shirts) — every
+// other case (a later single upload, or any file in a batch of 2+, even the
+// very first) leaves both unselected so the seller picks deliberately rather
+// than risk missing a silently-wrong default (see item_has_matched_design).
+function _makeDraft(item, file, isBatch) {
   const isFirstUpload = !(item.designs?.length) && !_getDrafts(item.id).length
-  const defaultArea   = (item.available_print_areas?.find(a => a.is_default) || item.available_print_areas?.[0])?.name || 'Front'
-  const { areaName, scope } = isFirstUpload
-    ? { areaName: defaultArea, scope: 'all' }
-    : _nextSmartDefault(item)
+  const useDefault = isFirstUpload && !isBatch
+  const defaultArea = (item.available_print_areas?.find(a => a.is_default) || item.available_print_areas?.[0])?.name || 'Front'
   return {
     _id:             ++_draftSeq,
     file,
     preview:         URL.createObjectURL(file),
-    print_area_name: areaName,
-    color_scope:     scope,
+    print_area_name: useDefault ? defaultArea : null,
+    color_scope:     useDefault ? 'all' : null,
     specific_colors: [],
     error:           '',
   }
@@ -823,11 +874,11 @@ const MAX_DESIGN_BYTES = 20 * 1024 * 1024  // 20 MB
 
 function _checkDesignFile(file) {
   if (!file.name.toLowerCase().endsWith('.png') && file.type !== 'image/png') {
-    actionError.value = `"${file.name}" is not a PNG file. Only PNG files are accepted.`
+    actionError.value = t('orders.design.notPngFile', { name: file.name })
     return false
   }
   if (file.size > MAX_DESIGN_BYTES) {
-    actionError.value = `"${file.name}" is too large (${(file.size / 1024 / 1024).toFixed(1)} MB). Maximum is 20 MB.`
+    actionError.value = t('orders.design.fileTooLarge', { name: file.name, size: (file.size / 1024 / 1024).toFixed(1) })
     return false
   }
   return true
@@ -839,7 +890,8 @@ function addDesignFiles(item, files) {
   const valid = Array.from(files).filter(f => _checkDesignFile(f))
   if (!valid.length) return
   const bucket = _ensureBucket(item.id)
-  for (const f of valid) bucket.drafts.push(_makeDraft(item, f))
+  const isBatch = valid.length > 1
+  for (const f of valid) bucket.drafts.push(_makeDraft(item, f, isBatch))
 }
 
 function replaceDraftFile(item, draftId, files) {
@@ -854,7 +906,8 @@ function replaceDraftFile(item, draftId, files) {
   draft.file    = valid[0]
   draft.preview = URL.createObjectURL(valid[0])
   draft.error   = ''
-  for (let i = 1; i < valid.length; i++) bucket.drafts.push(_makeDraft(item, valid[i]))
+  const isBatch = valid.length > 1
+  for (let i = 1; i < valid.length; i++) bucket.drafts.push(_makeDraft(item, valid[i], isBatch))
 }
 
 function cancelDraft(itemId, draftId) {
@@ -896,6 +949,7 @@ async function _saveSingleDraft(order, item, draftId) {
   fd.append('save_to_library',       'true')
   try {
     const { data } = await ordersApi.uploadDesign(order.id, item.id, fd)
+    if (data.upload_warning) _showDesignWarning(item.id, draft.print_area_name, data.upload_warning)
     const entry = {
       id:              data.sku_design,
       print_area_name: draft.print_area_name,
@@ -920,12 +974,55 @@ async function _saveSingleDraft(order, item, draftId) {
     cancelDraft(item.id, draftId)
     const oi = orders.value.findIndex(o => o.id === order.id)
     if (oi >= 0) orders.value[oi].has_design = true
-    return true
+    return data.retroactively_updated_order_ids ?? []
   } catch (e) {
     draft.error = e?.response?.data?.detail
       ?? e?.response?.data?.non_field_errors?.[0]
-      ?? (e?.response?.status ? `Server error ${e.response.status}` : 'Upload failed.')
-    return false
+      ?? (e?.response?.status ? t('orders.design.serverError', { status: e.response.status }) : t('orders.design.uploadFailed'))
+    return null
+  }
+}
+
+// A save elsewhere (design upload w/ save-to-library, or a product match
+// w/ "remember") can retroactively reach every OTHER still-pending order
+// sharing the same SKU/variant combination — see
+// apps.orders.services.retroactively_attach_design and
+// retroactively_apply_product_mapping. If one of those orders is currently
+// on this page, refresh it live instead of leaving it stale until the next
+// page reload.
+async function _refreshOrdersAfterRetroactiveMatch(orderIds) {
+  for (const orderId of orderIds) {
+    const oi = orders.value.findIndex(o => o.id === orderId)
+    if (oi === -1) continue  // not currently loaded on this page
+    try {
+      const { data } = await ordersApi.detail(orderId)
+      orders.value[oi].status        = data.status
+      orders.value[oi].buyer_note    = data.buyer_note
+      orders.value[oi].unmatched_count = data.items.filter(i => !i.is_matched && i.unit_price >= 0).length
+      orders.value[oi].item_cost            = data.item_cost
+      orders.value[oi].extra_print_area_fee = data.extra_print_area_fee
+      data.items.forEach(di => {
+        const ii = orders.value[oi].items.findIndex(i => i.id === di.id)
+        if (ii !== -1) {
+          Object.assign(orders.value[oi].items[ii], {
+            is_matched:           di.is_matched,
+            pc_product_name:      di.pc_product_name,
+            pc_variant_size:      di.pc_variant_size,
+            pc_variant_color:     di.pc_variant_color,
+            pc_variant1_label:    di.pc_variant1_label,
+            pc_variant2_label:    di.pc_variant2_label,
+            pc_variant_weight_oz: di.pc_variant_weight_oz,
+            pc_variant_is_dark:   di.pc_variant_is_dark,
+            display_image_url:    di.display_image_url,
+            personalization:      di.personalization,
+            available_print_areas: di.available_print_areas ?? [],
+            pc_product_colors:    di.pc_product_colors ?? [],
+            designs:              di.designs ?? [],
+          })
+        }
+      })
+      if (orders.value[oi].unmatched_count === 0) fetchRates(orders.value[oi])
+    } catch { /* best-effort — a manual refresh still picks this up */ }
   }
 }
 
@@ -933,19 +1030,213 @@ async function saveAllDrafts(order, item) {
   const bucket = _ensureBucket(item.id)
   let hasError = false
   for (const draft of bucket.drafts) {
-    if (draft.color_scope === 'specific' && draft.specific_colors.length === 0) {
-      draft.error = 'Please select at least one color.'
+    if (!draft.print_area_name) {
+      draft.error = t('orders.design.selectPrintAreaError')
+      hasError = true
+    } else if (!draft.color_scope) {
+      draft.error = t('orders.design.selectColorError')
+      hasError = true
+    } else if (draft.color_scope === 'specific' && draft.specific_colors.length === 0) {
+      draft.error = t('orders.design.selectAtLeastOneColorError')
       hasError = true
     }
   }
   if (hasError) return
 
   bucket.saving = true
+  const touchedOrderIds = new Set()
   // Snapshot the ids — cancelDraft() mutates the array as each succeeds
   for (const id of bucket.drafts.map(d => d._id)) {
-    await _saveSingleDraft(order, item, id)
+    const ids = await _saveSingleDraft(order, item, id)
+    if (ids) ids.forEach(oid => touchedOrderIds.add(oid))
   }
   bucket.saving = false
+  if (touchedOrderIds.size) await _refreshOrdersAfterRetroactiveMatch([...touchedOrderIds])
+}
+
+// ── Canva auto-generate (personalized items with a mapped design) ────────────
+// step: 'loading' (first parse/generate call in flight) | 'review' (text was
+// ambiguous — editable textarea shown) | 'preview' (PNG ready) | 'error'.
+const canvaModal = ref(null) // { order, item }
+const canvaStep       = ref('loading')
+const canvaReviewText = ref('')
+const canvaParsed     = ref(null)
+const canvaPreviewPng = ref('')
+const canvaEditUrl    = ref('')
+const canvaErrorMsg   = ref('')
+const canvaBusy       = ref(false)
+
+function closeCanvaModal() { canvaModal.value = null }
+
+async function openCanvaModal(order, item) {
+  canvaModal.value = { order, item }
+  canvaStep.value = 'loading'
+  canvaErrorMsg.value = ''
+  await runCanvaGenerate()
+}
+
+async function runCanvaGenerate(textOverride) {
+  const { order, item } = canvaModal.value
+  canvaBusy.value = true
+  canvaErrorMsg.value = ''
+  try {
+    const { data } = await canvaApi.generatePreview(order.id, item.id, textOverride ? { text: textOverride } : {})
+    canvaParsed.value     = data.parsed
+    canvaPreviewPng.value = data.png_base64
+    canvaEditUrl.value    = data.canva_design_edit_url
+    canvaStep.value = 'preview'
+  } catch (e) {
+    if (e?.response?.status === 422) {
+      canvaParsed.value = e.response.data.parsed
+      canvaReviewText.value = textOverride ?? item.personalization ?? ''
+      canvaStep.value = 'review'
+    } else {
+      canvaErrorMsg.value = e?.response?.data?.detail ?? t('orders.canva.failedToGenerate')
+      canvaStep.value = 'error'
+    }
+  } finally {
+    canvaBusy.value = false
+  }
+}
+
+function submitCanvaReview() {
+  runCanvaGenerate(canvaReviewText.value)
+}
+
+function base64ToFile(base64, filename, mime) {
+  const bytes = atob(base64)
+  const arr = new Uint8Array(bytes.length)
+  for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i)
+  return new File([arr], filename, { type: mime })
+}
+
+function confirmUseCanvaDesign() {
+  const { item } = canvaModal.value
+  const file = base64ToFile(canvaPreviewPng.value, 'canva-design.png', 'image/png')
+  // Deliberately NOT _makeDraft()'s "first upload" auto-default (Front +
+  // All Shirts) — a Canva-generated design is just as often a sleeve/back
+  // design as a front one, so the area/color choice always stays explicit,
+  // same as any other non-first upload. The normal draft strip (with its
+  // own picker + Save button) takes over from here.
+  const draft = {
+    _id: ++_draftSeq,
+    file,
+    preview: URL.createObjectURL(file),
+    print_area_name: null,
+    color_scope: null,
+    specific_colors: [],
+    error: '',
+  }
+  _ensureBucket(item.id).drafts.push(draft)
+  closeCanvaModal()
+}
+
+// ── Custom design generator (native, non-Canva; personalized items with a
+// configured per-SKU template — same flow/UX as the Canva generator above,
+// but pure server-side rendering, no external account needed) ──────────────
+const cdModal        = ref(null) // { order, item }
+const cdStep         = ref('loading')
+const cdReviewText   = ref('')
+const cdParsed       = ref(null)
+const cdPreviewPng   = ref('')
+const cdErrorMsg     = ref('')
+const cdBusy         = ref(false)
+const cdTemplateId   = ref(null)
+const cdLineSpacing  = ref(null)   // effective spacing used for the current preview
+const cdSpacingSaved = ref(false)  // "saved as default" confirmation, resets per modal open
+const CD_SPACING_STEP = 0.03
+
+function closeCdModal() { cdModal.value = null }
+
+async function openCdModal(order, item) {
+  cdModal.value = { order, item }
+  cdStep.value = 'loading'
+  cdErrorMsg.value = ''
+  cdReviewText.value = ''
+  cdTemplateId.value = null
+  cdLineSpacing.value = null
+  cdSpacingSaved.value = false
+  await runCdGenerate()
+}
+
+async function runCdGenerate(overrides = {}) {
+  const { order, item } = cdModal.value
+  cdBusy.value = true
+  cdErrorMsg.value = ''
+  const payload = {}
+  if (cdReviewText.value) payload.text = cdReviewText.value
+  if (overrides.lineSpacing != null) payload.line_spacing_ratio = overrides.lineSpacing
+  try {
+    const { data } = await customDesignApi.generatePreview(order.id, item.id, payload)
+    cdParsed.value      = data.parsed
+    cdPreviewPng.value  = data.png_base64
+    cdTemplateId.value  = data.template_id
+    cdLineSpacing.value = data.line_spacing_ratio
+    cdStep.value = 'preview'
+  } catch (e) {
+    if (e?.response?.status === 422) {
+      cdParsed.value = e.response.data.parsed
+      cdReviewText.value = cdReviewText.value || item.personalization || ''
+      cdStep.value = 'review'
+    } else {
+      cdErrorMsg.value = e?.response?.data?.detail ?? t('orders.customDesign.failedToGenerate')
+      cdStep.value = 'error'
+    }
+  } finally {
+    cdBusy.value = false
+  }
+}
+
+function submitCdReview() {
+  runCdGenerate()
+}
+
+function adjustCdSpacing(delta) {
+  const next = Math.min(1, Math.max(-1, +(cdLineSpacing.value + delta).toFixed(2)))
+  cdSpacingSaved.value = false
+  runCdGenerate({ lineSpacing: next })
+}
+
+function submitCdSpacingInput() {
+  const next = Math.min(1, Math.max(-1, +cdLineSpacing.value || 0))
+  cdSpacingSaved.value = false
+  runCdGenerate({ lineSpacing: next })
+}
+
+function editCdText() {
+  const { item } = cdModal.value
+  cdReviewText.value = cdReviewText.value || item.personalization || ''
+  cdStep.value = 'review'
+}
+
+async function saveCdSpacingAsDefault() {
+  if (cdTemplateId.value == null || cdLineSpacing.value == null) return
+  const fd = new FormData()
+  fd.append('line_spacing_ratio', cdLineSpacing.value)
+  try {
+    await customDesignApi.updateTemplate(cdTemplateId.value, fd)
+    cdSpacingSaved.value = true
+  } catch {
+    showToast(t('orders.customDesign.failedToSaveSpacing'), { type: 'error' })
+  }
+}
+
+function confirmUseCdDesign() {
+  const { item } = cdModal.value
+  const file = base64ToFile(cdPreviewPng.value, 'custom-design.png', 'image/png')
+  // Same deliberate choice as the Canva flow — never auto-default the print
+  // area/color, always leave it to an explicit pick via the normal draft strip.
+  const draft = {
+    _id: ++_draftSeq,
+    file,
+    preview: URL.createObjectURL(file),
+    print_area_name: null,
+    color_scope: null,
+    specific_colors: [],
+    error: '',
+  }
+  _ensureBucket(item.id).drafts.push(draft)
+  closeCdModal()
 }
 
 // ── Drag-to-scroll for design strip ──────────────────────────────────────────
@@ -1007,12 +1298,45 @@ function stripHasOverflow(item) {
   return total * 172 > 600
 }
 
+// Matched designs always first, regardless of print area — so a non-matched
+// design (e.g. still scoped to the wrong color) never gets mistaken for the
+// one that's actually in effect. Within each group, keep the product's own
+// print-area order (Front, Back, Pocket, Neck, Left/Right Sleeve, ...).
+function _areaOrderIndex(item, areaName) {
+  const idx = (item.available_print_areas || []).findIndex(a => a.name === areaName)
+  return idx >= 0 ? idx : (item.available_print_areas?.length || 0)
+}
+// "Back" always lands in the 2nd slot of its matched/unmatched group — never
+// wherever its catalog print-area order would otherwise place it (e.g.
+// Back+Pocket, Back+Neck, Back+Sleeve all show Back second, not first).
+function _forceBackToSecond(arr, start, end) {
+  if (end - start < 2) return
+  const backIdx = arr.findIndex(
+    (d, i) => i >= start && i < end && (d.print_area_name || '').trim().toLowerCase() === 'back',
+  )
+  if (backIdx === -1 || backIdx === start + 1) return
+  const [back] = arr.splice(backIdx, 1)
+  arr.splice(start + 1, 0, back)
+}
+
+function sortedDesigns(item) {
+  const sorted = [...(item.designs || [])].sort((a, b) => {
+    const matchedDiff = (b.is_matched ? 1 : 0) - (a.is_matched ? 1 : 0)
+    if (matchedDiff !== 0) return matchedDiff
+    return _areaOrderIndex(item, a.print_area_name) - _areaOrderIndex(item, b.print_area_name)
+  })
+  const matchedCount = sorted.filter(d => d.is_matched).length
+  _forceBackToSecond(sorted, 0, matchedCount)
+  _forceBackToSecond(sorted, matchedCount, sorted.length)
+  return sorted
+}
+
 async function deleteDesign(order, item, design) {
   try {
     await ordersApi.deleteLibraryDesign(order.id, item.id, design.id)
     item.designs = item.designs.filter(d => d.id !== design.id)
   } catch {
-    actionError.value = 'Failed to delete design.'
+    actionError.value = t('orders.errors.failedToDeleteDesign')
   }
 }
 
@@ -1044,7 +1368,7 @@ async function openResizePopup(order, item, design, event) {
     resizeDraft.value = data.current_size_in
     resizeAlwaysApply.value = data.always_applied
   } catch (e) {
-    resizeError.value = e?.response?.data?.detail || 'Could not load print size.'
+    resizeError.value = e?.response?.data?.detail || t('orders.resizePopup.couldNotLoad')
     resizePopup.value = { order, item, design, loading: false, error: true }
   }
 }
@@ -1069,9 +1393,9 @@ function clampResizeDraft() {
 async function onToggleResizeAlwaysApply() {
   if (!resizeAlwaysApply.value) return // turning it off needs no confirmation
   const ok = await confirmDialog({
-    title: 'Apply to future orders?',
-    message: 'This print size will be used for every future order that uses this design from now on — not just this one.',
-    confirmText: 'Yes, Always Use This Size',
+    title: t('orders.confirm.applyResizeTitle'),
+    message: t('orders.confirm.applyResizeMessage'),
+    confirmText: t('orders.confirm.yesAlwaysUseThisSize'),
   })
   if (!ok) resizeAlwaysApply.value = false
 }
@@ -1089,7 +1413,7 @@ async function saveResize() {
     })
     resizePopup.value = null
   } catch (e) {
-    resizeError.value = e?.response?.data?.size_in?.[0] || e?.response?.data?.detail || 'Could not save print size.'
+    resizeError.value = e?.response?.data?.size_in?.[0] || e?.response?.data?.detail || t('orders.resizePopup.couldNotSave')
   } finally {
     resizeSaving.value = false
   }
@@ -1126,7 +1450,10 @@ function buildSubFilterParams() {
     case 'matched':    return { matched: 'true' }
     case 'no_design':  return { has_design: 'false' }
     case 'has_design': return { has_design: 'true' }
-    case 'ready':      return { status: 'ready' }
+    case 'tagged':     return { tagged: 'true' }
+    // A tag means "deliberately held back" — an order wearing one was never
+    // really ready to send, even if its status happens to say 'ready'.
+    case 'ready':      return { status: 'ready', tagged: 'false' }
     default:           return {}
   }
 }
@@ -1154,8 +1481,8 @@ async function loadOrders() {
         .forEach(o => fetchRates(o))
     }
   } catch (e) {
-    const msg = e?.response?.data?.detail ?? e?.response?.statusText ?? e?.message ?? 'Unknown error'
-    actionError.value = `Failed to load orders: ${msg}`
+    const msg = e?.response?.data?.detail ?? e?.response?.statusText ?? e?.message ?? t('orders.errors.unknownError')
+    actionError.value = t('orders.errors.loadOrdersFailed', { message: msg })
   } finally {
     loading.value = false
   }
@@ -1212,6 +1539,28 @@ onUnmounted(() => {
   if (nowTickInterval) clearInterval(nowTickInterval)
 })
 
+// Landing here again from the sidebar's global search while already on this
+// page reuses the same component instance (same route, only the query
+// changes) — the refs above only read route.query once at setup, so without
+// this watcher a second global search wouldn't do anything until some other
+// action happened to reload the list.
+watch(() => route.query, (q) => {
+  if (q.tab === 'all') {
+    mainTab.value = 'all'
+    searchQ.value = q.search || ''
+  } else if (mainTab.value !== 'all') {
+    return
+  } else {
+    // Navigated away from "all" mode (e.g. the sidebar's own clear button)
+    // without going through this page's own tab buttons — snap back to the
+    // default tab instead of staying stuck on stale results.
+    mainTab.value = 'new_orders'
+    searchQ.value = ''
+  }
+  page.value = 1
+  loadOrders(); refreshSummaries()
+})
+
 function setMainTab(t)   { mainTab.value = t; subFilter.value = ''; page.value = 1; selectedIds.value = new Set(); loadOrders() }
 function setSubFilter(f) { subFilter.value = f; page.value = 1; selectedIds.value = new Set(); loadOrders() }
 function setStore(s)     { storeFilter.value = s; page.value = 1; selectedIds.value = new Set(); loadOrders(); refreshSummaries() }
@@ -1226,16 +1575,16 @@ watch(searchQ, () => {
 
 // ── Sorting ──────────────────────────────────────────────────────────────────
 
-const SORT_OPTIONS = [
-  { key: 'newest', label: 'Newest' },
-  { key: 'oldest', label: 'Oldest' },
-  { key: 'status', label: 'Status' },
-]
+const SORT_OPTIONS = computed(() => [
+  { key: 'newest', label: t('orders.sortOptions.newest') },
+  { key: 'oldest', label: t('orders.sortOptions.oldest') },
+  { key: 'status', label: t('orders.sortOptions.status') },
+])
 
-const SHIPPING_FILTER_OPTIONS = [
-  { key: 'expedited', label: 'Expedited' },
-  { key: '',          label: 'All' },
-]
+const SHIPPING_FILTER_OPTIONS = computed(() => [
+  { key: 'expedited', label: t('orders.shippingFilterOptions.expedited') },
+  { key: '',          label: t('orders.shippingFilterOptions.all') },
+])
 const shippingFilter = ref('')
 
 const sortBy = ref('newest')
@@ -1276,7 +1625,7 @@ const grouped = computed(() => {
 })
 
 function dateLabel(key) {
-  if (key === '0000-00-00') return 'Unknown Date'
+  if (key === '0000-00-00') return t('orders.group.unknownDate')
   return new Date(key + 'T12:00:00').toLocaleDateString('en-US', {
     weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
   })
@@ -1426,7 +1775,7 @@ async function fetchRates(order) {
   const totalWeight   = billableItems.reduce((s, i) => s + (i.pc_variant_weight_oz || 0) * i.quantity, 0)
 
   if (!totalWeight) {
-    ratesMap.value[order.id] = { loading: false, rates: [], error: 'Product weights are not configured.' }
+    ratesMap.value[order.id] = { loading: false, rates: [], error: t('orders.errors.productWeightsNotConfigured') }
     return
   }
 
@@ -1462,7 +1811,7 @@ async function fetchRates(order) {
   } catch (e) {
     ratesMap.value[order.id] = {
       loading: false, rates: [],
-      error: e?.response?.data?.detail ?? 'Failed to fetch rates.',
+      error: e?.response?.data?.detail ?? t('orders.errors.failedToFetchRates'),
     }
   }
 }
@@ -1477,11 +1826,11 @@ function formatRequestedService(s) {
   return (s || '').replace(/\s*shipping\s*$/i, '').trim() || s
 }
 
-const SHIPPING_CATEGORIES = [
-  { value: 'standard', label: 'Standard' },
-  { value: 'priority', label: 'Priority' },
-  { value: 'express',  label: 'Express' },
-]
+const SHIPPING_CATEGORIES = computed(() => [
+  { value: 'standard', label: t('orders.shippingCategories.standard') },
+  { value: 'priority', label: t('orders.shippingCategories.priority') },
+  { value: 'express',  label: t('orders.shippingCategories.express') },
+])
 const categoryChangingId = ref(null)
 
 // Rush/downgrade the shipping speed for this order (Standard/Priority/Express).
@@ -1508,7 +1857,7 @@ async function changeShippingCategory(order, category) {
       await fetchRates(orders.value[oi])
     }
   } catch (e) {
-    error.value = e?.response?.data?.detail ?? 'Failed to change the shipping category.'
+    error.value = e?.response?.data?.detail ?? t('orders.errors.failedToChangeShippingCategory')
   } finally {
     categoryChangingId.value = null
   }
@@ -1523,6 +1872,7 @@ async function selectShipping(order, rate) {
       carrier_code:   rate.carrier_code,
       service_code:   rate.service_code,
       displayed_rate: rate.displayed_rate,
+      base_rate:      rate.base_rate,
       provider:       rate.provider,
     })
     const oi = orders.value.findIndex(o => o.id === order.id)
@@ -1531,9 +1881,10 @@ async function selectShipping(order, rate) {
       orders.value[oi].selected_service_code = rate.service_code
       orders.value[oi].selected_service_name = titleCase(rate.service_name || rate.service_code)
       orders.value[oi].shipping_cost         = rate.displayed_rate
+      orders.value[oi].shipping_cost_raw     = rate.base_rate
     }
   } catch {
-    actionError.value = 'Failed to select shipping.'
+    actionError.value = t('orders.errors.failedToSelectShipping')
   } finally {
     selectingShippingId.value = null
   }
@@ -1542,21 +1893,6 @@ async function selectShipping(order, rate) {
 // ── Auto-match ────────────────────────────────────────────────────────────────
 
 const autoMatchLoadingId  = ref(null)
-const autoMatchAllLoading = ref(false)
-
-async function matchAll() {
-  autoMatchAllLoading.value = true
-  actionError.value = ''
-  try {
-    await ordersApi.autoMatchAll()
-    await loadOrders()
-    // Auto-fetch rates for newly-matched orders that don't have a rate yet
-    orders.value
-      .filter(o => o.unmatched_count === 0 && !o.selected_carrier_code)
-      .forEach(o => fetchRates(o))
-  } catch { actionError.value = 'Auto-match failed.' }
-  finally { autoMatchAllLoading.value = false }
-}
 
 async function runAutoMatch(order) {
   autoMatchLoadingId.value = order.id
@@ -1590,7 +1926,7 @@ async function runAutoMatch(order) {
     }
     if (idx !== -1 && orders.value[idx].unmatched_count === 0)
       fetchRates(orders.value[idx])
-  } catch { actionError.value = 'Auto-match failed.' }
+  } catch { actionError.value = t('orders.errors.autoMatchFailed') }
   finally { autoMatchLoadingId.value = null }
 }
 
@@ -1606,7 +1942,7 @@ async function sendToPrint(order) {
     refreshSummaries()
     return true
   } catch (e) {
-    const msg = e?.response?.data?.detail ?? 'Failed to send to print.'
+    const msg = e?.response?.data?.detail ?? t('orders.errors.failedToSendToPrint')
     actionError.value = msg
     order.sendError = msg
     return false
@@ -1662,8 +1998,8 @@ async function confirmSendToPrint() {
   sendConfirmOrders.value  = []
   if (failed.length) {
     actionError.value = failed.length === 1
-      ? `Failed to send "${failed[0].external_order_number || failed[0].shipstation_order_number}" to print — see highlighted order below.`
-      : `${failed.length} order(s) could not be sent to print — see highlighted order below.`
+      ? t('orders.errors.failedToSendNamedToPrint', { name: failed[0].external_order_number || failed[0].shipstation_order_number })
+      : t('orders.errors.failedToSendMultipleToPrint', { count: failed.length })
     scrollToOrder(failed[0].id)
   }
 }
@@ -1681,7 +2017,7 @@ async function recallOrder(order) {
     if (idx !== -1) orders.value[idx].status = data.status
     refreshSummaries()
   } catch (e) {
-    actionError.value = e?.response?.data?.detail ?? 'Failed to recall order.'
+    actionError.value = e?.response?.data?.detail ?? t('orders.errors.failedToRecallOrder')
   } finally { recallLoadingId.value = null }
 }
 
@@ -1696,13 +2032,9 @@ async function onLabelFileChosen(event) {
   const order = labelUploadTarget.value
   if (!file || !order) return
   if (!(await confirmDialog({
-    title: 'Use this shipping label?',
-    message: 'This label will be used for this order and it will ship with it.\n\n'
-      + 'Upload a file with only the shipping label on it — not a combined page with '
-      + 'order or buyer info, and if it\'s a multi-page file, only the first page is used.\n\n'
-      + 'If you already bought this label directly on Etsy, this order may drop off '
-      + 'this panel on its own shortly after — only use this upload for labels bought elsewhere.',
-    confirmText: 'Yes, Use This Label',
+    title: t('orders.confirm.useLabelTitle'),
+    message: t('orders.confirm.useLabelMessage'),
+    confirmText: t('orders.confirm.yesUseThisLabel'),
   }))) return
   const fd = new FormData()
   fd.append('label', file)
@@ -1710,14 +2042,14 @@ async function onLabelFileChosen(event) {
     const { data } = await ordersApi.uploadLabel(order.id, fd)
     Object.assign(order, data)
   } catch (e) {
-    actionError.value = e?.response?.data?.detail || 'Label upload failed.'
+    actionError.value = e?.response?.data?.detail || t('orders.errors.labelUploadFailed')
   }
 }
 
 async function removeLabel(order) {
   if (!(await confirmDialog({
-    title: 'Remove this shipping label?',
-    message: 'This order will go back to needing a shipping rate/label picked for it.',
+    title: t('orders.confirm.removeLabelTitle'),
+    message: t('orders.confirm.removeLabelMessage'),
     danger: true,
   }))) return
   try {
@@ -1726,7 +2058,7 @@ async function removeLabel(order) {
     delete labelPreviewUrls.value[order.id]
     delete labelPanelIndex.value[order.id]
   } catch (e) {
-    actionError.value = e?.response?.data?.detail || 'Failed to remove label.'
+    actionError.value = e?.response?.data?.detail || t('orders.errors.failedToRemoveLabel')
   }
 }
 
@@ -1790,7 +2122,7 @@ async function selectAllAcrossPages() {
     // (see apps/core/pagination.py), which silently truncated this to 100.
     const { data } = await ordersApi.ids(params)
     selectedIds.value = new Set(data.ids)
-  } catch { actionError.value = 'Failed to select all orders.' }
+  } catch { actionError.value = t('orders.errors.failedToSelectAllOrders') }
 }
 
 // ── Selection / More-actions dropdowns ──────────────────────────────────────────
@@ -1894,14 +2226,14 @@ async function _removeOrder(order) {
       s.delete(order.id)
       selectedIds.value = s
     }
-  } catch { actionError.value = 'Failed to remove order.' }
+  } catch { actionError.value = t('orders.errors.failedToRemoveOrder') }
   finally { hideLoadingId.value = null }
 }
 
 async function hideOrder(order) {
   if (!(await confirmDialog({
-    title: `Remove order #${order.shipstation_order_number} from the platform?`,
-    message: 'Once confirmed, this order will only be removed from this platform — it will not affect the order\'s status in your store.',
+    title: t('orders.confirm.removeOrderTitle', { number: order.shipstation_order_number }),
+    message: t('orders.confirm.removeOrderMessage'),
   }))) return
   await _removeOrder(order)
 }
@@ -1910,8 +2242,8 @@ async function bulkRemoveFromPlatform() {
   const ids = [...selectedIds.value]
   if (!ids.length) return
   if (!(await confirmDialog({
-    title: `Remove ${ids.length} order(s) from the platform?`,
-    message: 'Once confirmed, these orders will only be removed from this platform — it will not affect their status in your store.',
+    title: t('orders.confirm.removeOrdersBulkTitle', { count: ids.length }),
+    message: t('orders.confirm.removeOrdersBulkMessage'),
   }))) return
   bulkSending.value = true
   for (const id of ids) {
@@ -2025,10 +2357,10 @@ async function saveMatch() {
   let remember = false
   if (!isQuickEdit.value) {
     remember = await confirmDialog({
-      title: 'Apply to future orders?',
-      message: 'Should this match also apply automatically to future orders with the same variation (for this store)?',
-      confirmText: 'Yes, Apply to Future Orders',
-      cancelText: 'No, Just This Order',
+      title: t('orders.confirm.applyMatchTitle'),
+      message: t('orders.confirm.applyMatchMessage'),
+      confirmText: t('orders.confirm.yesApplyToFutureOrders'),
+      cancelText: t('orders.confirm.noJustThisOrder'),
     })
   }
 
@@ -2040,6 +2372,7 @@ async function saveMatch() {
       pc_variant_id: matchSelectedVar.value.id,
       remember,
     }])
+    let retroactiveOrderIds = matchResp.retroactively_updated_order_ids ?? []
 
     // The item itself is already matched at this point regardless of what
     // follows — this only decides whether a reusable store rule gets saved.
@@ -2047,12 +2380,13 @@ async function saveMatch() {
     if (pending) {
       const chosen = await askVariationKeys(pending.candidate_fields)
       if (chosen !== null) {
-        await ordersApi.match(matchOrderId.value, [{
+        const { data: matchResp2 } = await ordersApi.match(matchOrderId.value, [{
           item_id:       matchingItem.value.id,
           pc_variant_id: matchSelectedVar.value.id,
           remember:      true,
           variation_keys: chosen,
         }])
+        retroactiveOrderIds = matchResp2.retroactively_updated_order_ids ?? []
       }
     }
 
@@ -2089,8 +2423,9 @@ async function saveMatch() {
       if (orders.value[oi].unmatched_count === 0)
         fetchRates(orders.value[oi])
     }
+    if (retroactiveOrderIds.length) await _refreshOrdersAfterRetroactiveMatch(retroactiveOrderIds)
   } catch (e) {
-    actionError.value = e?.response?.data?.detail ?? 'Match failed.'
+    actionError.value = e?.response?.data?.detail ?? t('orders.errors.matchFailed')
   } finally { matchSaving.value = false }
 }
 
@@ -2107,7 +2442,7 @@ const addItemSelectedProd = ref(null)
 const addItemVariants     = ref([])
 const addItemVariantLoad  = ref(false)
 const addItemSelectedVar  = ref(null)
-const addItemName         = ref('Manually Added Item')
+const addItemName         = ref(t('orders.addItemModal.defaultName'))
 const addItemSku          = ref('')
 const addItemQty          = ref(1)
 const addItemSaving       = ref(false)
@@ -2118,7 +2453,7 @@ function openAddItem(order) {
   addItemSelectedProd.value = null
   addItemVariants.value     = []
   addItemSelectedVar.value  = null
-  addItemName.value         = 'Manually Added Item'
+  addItemName.value         = t('orders.addItemModal.defaultName')
   addItemSku.value          = ''
   addItemQty.value          = 1
   addItemModal.value        = true
@@ -2163,7 +2498,7 @@ async function saveAddItem() {
     const { data } = await ordersApi.addItem(addItemOrderId.value, {
       pc_variant_id: addItemSelectedVar.value.id,
       quantity:      Number(addItemQty.value) || 1,
-      name:          addItemName.value || 'Manually Added Item',
+      name:          addItemName.value || t('orders.addItemModal.defaultName'),
       sku:           addItemSku.value || '',
     })
     const oi = orders.value.findIndex(o => o.id === addItemOrderId.value)
@@ -2177,7 +2512,7 @@ async function saveAddItem() {
     }
     addItemModal.value = false
   } catch (e) {
-    actionError.value = e?.response?.data?.detail ?? 'Failed to add item.'
+    actionError.value = e?.response?.data?.detail ?? t('orders.errors.failedToAddItem')
   } finally { addItemSaving.value = false }
 }
 
@@ -2237,7 +2572,10 @@ function parsePastedAddress(text) {
     lines.pop()
   }
 
-  const cityStateZipRe = /^(.+?),?\s+([A-Za-z]{2})\.?\s+(\d{5}(?:-\d{4})?)$/
+  // State and zip are sometimes pasted with no space between them (seen
+  // straight off a ShipStation/marketplace address block, e.g. "NE68901-4728") —
+  // \s* tolerates that; the letter/digit boundary itself is unambiguous.
+  const cityStateZipRe = /^(.+?),?\s+([A-Za-z]{2})\.?\s*(\d{5}(?:-\d{4})?)$/
   let city = '', state = '', postal_code = ''
   const last = lines[lines.length - 1]
   const m = last && last.match(cityStateZipRe)
@@ -2293,7 +2631,11 @@ function onAddressPaste(e) {
       ship_to_name:        parsed.name        || addressDraft.value.ship_to_name,
       ship_to_company:     parsed.company      || addressDraft.value.ship_to_company,
       ship_to_address1:    parsed.address1     || addressDraft.value.ship_to_address1,
-      ship_to_address2:    parsed.address2     || addressDraft.value.ship_to_address2,
+      // No `|| old` fallback here: when city/state/zip were cleanly detected,
+      // there's genuinely no second address line in this paste, and leaving
+      // a stale old Address 2 behind is exactly the bug being fixed — it
+      // should read as empty, not carry over whatever was there before.
+      ship_to_address2:    parsed.address2,
       ship_to_city:        parsed.city         || addressDraft.value.ship_to_city,
       ship_to_state:       parsed.state        || addressDraft.value.ship_to_state,
       ship_to_postal_code: parsed.postal_code  || addressDraft.value.ship_to_postal_code,
@@ -2310,7 +2652,7 @@ async function saveAddress() {
     if (idx !== -1) Object.assign(orders.value[idx], addressDraft.value)
     editingAddressId.value = null
   } catch (e) {
-    actionError.value = e?.response?.data?.detail ?? 'Address update failed.'
+    actionError.value = e?.response?.data?.detail ?? t('orders.errors.addressUpdateFailed')
   } finally {
     addressSaving.value = false
   }
@@ -2341,13 +2683,21 @@ async function syncNow() {
     }
   } catch (e) {
     const detail = e?.response?.data?.detail ?? e?.message ?? `HTTP ${e?.response?.status}`
-    actionError.value = `Sync failed: ${detail}`
+    actionError.value = t('orders.errors.syncFailed', { detail })
   } finally {
     syncing.value = false
   }
 }
 
 const totalItemCount = ref(0) // across every order matching the current filters, from the API — not just the loaded page
+
+// Header's "671 orders" / "905 items" — the count always leads the translated
+// string in every locale, so splitting off everything after it gives the
+// trailing word ("orders"/"sipariş") without needing a separate i18n key just
+// for the suffix. Lets the leading number roll like an odometer while the
+// word after it stays plain text.
+const ordersCountSuffix = computed(() => t('orders.header.ordersCount', { count: totalCount.value }).replace(/^[\d.,\-]+\s*/, ''))
+const itemsCountSuffix  = computed(() => t('orders.header.itemsCount',  { count: totalItemCount.value }).replace(/^[\d.,\-]+\s*/, ''))
 
 // ── Pagination ────────────────────────────────────────────────────────────────
 
@@ -2383,24 +2733,7 @@ function goPage(p) {
 </script>
 
 <template>
-  <div class="space-y-4">
-
-    <!-- Header -->
-    <div class="flex items-center justify-between">
-      <h1 class="text-2xl font-bold tracking-tight">Orders</h1>
-      <div class="flex items-center gap-3">
-        <span class="text-sm font-semibold text-text-primary">{{ totalCount }} orders</span>
-        <span class="text-sm text-text-muted">· {{ totalItemCount }} items</span>
-        <button @click="syncNow" :disabled="syncing"
-          class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg border border-card-border hover:bg-sidebar-bg transition disabled:opacity-50">
-          <svg :class="['w-4 h-4 transition-transform', syncing && 'animate-spin']"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          {{ syncing ? 'Syncing…' : 'Sync' }}
-        </button>
-      </div>
-    </div>
+  <div class="space-y-2">
 
     <!-- Error -->
     <div v-if="actionError"
@@ -2409,62 +2742,83 @@ function goPage(p) {
       <button @click="actionError = ''" class="text-red-400 hover:text-red-600">✕</button>
     </div>
 
+    <!-- Global search results — reached via the sidebar's order search, every
+         status at once, exit by clicking any tab below. -->
+    <div v-if="mainTab === 'all'" class="text-sm text-text-secondary">
+      {{ t('orders.header.allSearchResultsFor') }} <span class="font-semibold text-text-primary">"{{ searchQ }}"</span>
+    </div>
+
     <!-- Main tabs -->
-    <div class="flex border-b border-card-border">
+    <div class="flex items-center justify-between border-b border-card-border">
+      <div class="flex">
       <button @click="setMainTab('new_orders')"
-        class="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold border-b-2 transition"
+        class="flex items-center gap-2 px-5 py-1.5 text-sm font-semibold border-b-2 transition"
         :class="mainTab === 'new_orders'
           ? 'border-accent text-accent'
           : 'border-transparent text-text-secondary hover:text-text-primary'">
-        New Orders
+        {{ t('orders.tabs.newOrders') }}
         <span v-if="tabCounts.new_orders" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none"
           :class="mainTab === 'new_orders' ? 'bg-accent text-white' : 'bg-gray-200 text-text-secondary'">
           {{ tabCounts.new_orders }}
         </span>
       </button>
       <button @click="setMainTab('ready_for_print')"
-        class="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold border-b-2 transition"
+        class="flex items-center gap-2 px-5 py-1.5 text-sm font-semibold border-b-2 transition"
         :class="mainTab === 'ready_for_print'
           ? 'border-accent text-accent'
           : 'border-transparent text-text-secondary hover:text-text-primary'">
-        Ready for Print
+        {{ t('orders.tabs.readyForPrint') }}
         <span v-if="tabCounts.ready_for_print" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none"
           :class="mainTab === 'ready_for_print' ? 'bg-accent text-white' : 'bg-gray-200 text-text-secondary'">
           {{ tabCounts.ready_for_print }}
         </span>
       </button>
       <button @click="setMainTab('in_production')"
-        class="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold border-b-2 transition"
+        class="flex items-center gap-2 px-5 py-1.5 text-sm font-semibold border-b-2 transition"
         :class="mainTab === 'in_production'
           ? 'border-accent text-accent'
           : 'border-transparent text-text-secondary hover:text-text-primary'">
-        In Production
+        {{ t('orders.tabs.inProduction') }}
         <span v-if="tabCounts.in_production" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none"
           :class="mainTab === 'in_production' ? 'bg-accent text-white' : 'bg-gray-200 text-text-secondary'">
           {{ tabCounts.in_production }}
         </span>
       </button>
       <button @click="setMainTab('completed')"
-        class="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold border-b-2 transition"
+        class="flex items-center gap-2 px-5 py-1.5 text-sm font-semibold border-b-2 transition"
         :class="mainTab === 'completed'
           ? 'border-accent text-accent'
           : 'border-transparent text-text-secondary hover:text-text-primary'">
-        Completed
+        {{ t('orders.tabs.completed') }}
         <span v-if="tabCounts.completed" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none"
           :class="mainTab === 'completed' ? 'bg-accent text-white' : 'bg-gray-200 text-text-secondary'">
           {{ tabCounts.completed }}
         </span>
       </button>
+      </div>
+
+      <div class="flex items-center gap-3 pr-1 shrink-0">
+        <span class="text-base font-semibold text-text-primary"><OdometerNumber :value="totalCount" /> {{ ordersCountSuffix }}</span>
+        <span class="text-base text-text-muted">· <OdometerNumber :value="totalItemCount" /> {{ itemsCountSuffix }}</span>
+        <button @click="syncNow" :disabled="syncing"
+          class="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg border border-card-border hover:bg-sidebar-bg transition disabled:opacity-50">
+          <svg :class="['w-3.5 h-3.5 transition-transform', syncing && 'animate-spin']"
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          {{ syncing ? t('orders.header.syncing') : t('orders.header.sync') }}
+        </button>
+      </div>
     </div>
 
     <!-- Ready for Print running total -->
     <div v-if="mainTab === 'ready_for_print'"
       class="card px-4 py-2.5 flex items-center justify-between">
       <span class="text-sm text-text-secondary">
-        {{ readyForPrintSummary.count }} order{{ readyForPrintSummary.count === 1 ? '' : 's' }} queued
+        {{ t('orders.readyForPrint.queued', { count: readyForPrintSummary.count }, readyForPrintSummary.count) }}
       </span>
       <span class="text-sm">
-        <span class="text-text-muted font-semibold">Total</span>
+        <span class="text-text-muted font-semibold">{{ t('orders.readyForPrint.total') }}</span>
         <span class="font-bold text-blue-600 tabular-nums ml-1.5">${{ Number(readyForPrintSummary.total || 0).toFixed(2) }}</span>
       </span>
     </div>
@@ -2472,9 +2826,9 @@ function goPage(p) {
     <!-- Toolbar -->
     <div class="space-y-2">
       <!-- Sub-filters (New Orders tab only) -->
-      <div v-if="mainTab === 'new_orders'" class="card px-3 py-2 flex gap-1 overflow-x-auto">
+      <div v-if="mainTab === 'new_orders'" class="card px-3 py-1 flex gap-1 overflow-x-auto">
         <button v-for="f in NEW_ORDER_FILTERS" :key="f.key" @click="setSubFilter(f.key)"
-          class="shrink-0 py-1.5 px-3 rounded-lg text-sm font-medium transition"
+          class="shrink-0 py-1 px-3 rounded-lg text-sm font-medium transition"
           :class="subFilter === f.key
             ? 'bg-accent text-white'
             : 'hover:bg-sidebar-bg text-text-secondary'">
@@ -2487,7 +2841,7 @@ function goPage(p) {
         <select v-if="stores.length > 1"
           :value="storeFilter"
           @change="setStore($event.target.value)"
-          class="rounded-lg border border-card-border px-3 py-2 text-sm bg-white text-text-primary">
+          class="rounded-lg border border-card-border px-3 py-2 text-sm font-medium bg-white text-text-primary">
           <option value="">All Stores ({{ stores.length }})</option>
           <option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }} ({{ s.open_order_count ?? 0 }})</option>
         </select>
@@ -2497,16 +2851,16 @@ function goPage(p) {
         <div class="flex items-center gap-1.5">
           <input v-model="searchQ" @keyup.enter="doSearch"
             :size="Math.max((searchQ?.length || 0) + 4, 28)"
-            placeholder="Search by order # or customer…"
+            :placeholder="t('orders.toolbar.searchPlaceholder')"
             class="rounded-lg border border-card-border px-3 py-2 text-sm" />
           <button v-if="searchQ" @click="clearSearch"
             class="shrink-0 text-xs font-medium text-text-muted hover:text-text-primary px-2.5 py-2 rounded-lg border border-card-border hover:bg-sidebar-bg transition">
-            Clear all
+            {{ t('orders.toolbar.clearAll') }}
           </button>
         </div>
         <button v-if="!auth.isTeamMember" @click="openManageTags"
           class="shrink-0 ml-auto rounded-lg border border-card-border bg-white px-3 py-2 text-sm font-medium text-text-primary hover:bg-sidebar-bg transition">
-          🏷 Manage Tags
+          🏷 {{ t('orders.toolbar.manageTags') }}
         </button>
       </div>
 
@@ -2521,35 +2875,29 @@ function goPage(p) {
           </div>
 
           <div class="rounded-lg border border-card-border bg-white px-4 py-1.5">
-            <button @click="toggleMoreActionsMenu($event)" class="flex items-center gap-1.5 text-base text-text-primary">
-              More actions <span class="text-text-muted text-sm">▾</span>
+            <button @click="toggleMoreActionsMenu($event)" class="flex items-center gap-1.5 text-base font-medium text-text-primary">
+              {{ t('orders.toolbar.moreActions') }} <span class="text-text-muted text-sm">▾</span>
             </button>
           </div>
 
-          <button @click="matchAll" :disabled="autoMatchAllLoading"
-            class="flex items-center gap-1.5 rounded-lg border border-card-border bg-white px-4 py-1.5 text-sm font-medium text-text-primary hover:bg-sidebar-bg transition disabled:opacity-50">
-            <span v-if="autoMatchAllLoading" class="w-3.5 h-3.5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
-            <span v-else>✨</span>
-            Match All
-          </button>
         </div>
         <div v-else></div>
 
         <div class="flex items-center gap-2">
           <div class="rounded-lg border px-4 py-1.5"
             :class="shippingFilter ? 'border-[#ffcf68] bg-[#ffcf68]/20' : 'border-card-border bg-white'">
-            <button @click="toggleShippingFilterMenu($event)" class="flex items-center gap-1.5 text-base text-text-primary">
-              Shipping: {{ SHIPPING_FILTER_OPTIONS.find(o => o.key === shippingFilter)?.label }} <span class="text-text-muted text-sm">▾</span>
+            <button @click="toggleShippingFilterMenu($event)" class="flex items-center gap-1.5 text-base font-medium text-text-primary">
+              {{ t('orders.toolbar.shippingLabel') }}: {{ SHIPPING_FILTER_OPTIONS.find(o => o.key === shippingFilter)?.label }} <span class="text-text-muted text-sm">▾</span>
             </button>
           </div>
           <div class="rounded-lg border border-card-border bg-white px-4 py-1.5">
-            <button @click="toggleSortMenu($event)" class="flex items-center gap-1.5 text-base text-text-primary">
-              Sort: {{ SORT_OPTIONS.find(o => o.key === sortBy)?.label }} <span class="text-text-muted text-sm">▾</span>
+            <button @click="toggleSortMenu($event)" class="flex items-center gap-1.5 text-base font-medium text-text-primary">
+              {{ t('orders.toolbar.sortLabel') }}: {{ SORT_OPTIONS.find(o => o.key === sortBy)?.label }} <span class="text-text-muted text-sm">▾</span>
             </button>
           </div>
           <select :value="pageSize" @change="setPageSize(Number($event.target.value))"
-            class="rounded-lg border border-card-border px-3 py-1.5 text-base bg-white text-text-primary">
-            <option v-for="n in PAGE_SIZE_OPTIONS" :key="n" :value="n">{{ n }} orders</option>
+            class="rounded-lg border border-card-border px-3 py-1.5 text-base font-medium bg-white text-text-primary">
+            <option v-for="n in PAGE_SIZE_OPTIONS" :key="n" :value="n">{{ t('orders.toolbar.pageSizeOption', { n }) }}</option>
           </select>
         </div>
       </div>
@@ -2563,10 +2911,11 @@ function goPage(p) {
     <!-- Empty -->
     <div v-else-if="!orders.length"
       class="card p-12 text-center text-text-secondary text-sm">
-      <span v-if="mainTab === 'new_orders'">No new orders.</span>
-      <span v-else-if="mainTab === 'ready_for_print'">No orders waiting for the print center.</span>
-      <span v-else-if="mainTab === 'in_production'">No orders in production.</span>
-      <span v-else>No completed orders.</span>
+      <span v-if="mainTab === 'all'">{{ t('orders.empty.noSearchResults', { query: searchQ }) }}</span>
+      <span v-else-if="mainTab === 'new_orders'">{{ t('orders.empty.noNewOrders') }}</span>
+      <span v-else-if="mainTab === 'ready_for_print'">{{ t('orders.empty.noReadyForPrint') }}</span>
+      <span v-else-if="mainTab === 'in_production'">{{ t('orders.empty.noInProduction') }}</span>
+      <span v-else>{{ t('orders.empty.noCompleted') }}</span>
     </div>
 
     <!-- Orders grouped by date -->
@@ -2576,7 +2925,7 @@ function goPage(p) {
         <!-- Date separator -->
         <div v-if="group.key !== 'status'" class="flex items-center gap-3 pt-2">
           <span class="text-[11px] font-bold text-text-muted uppercase tracking-widest shrink-0">
-            Ordered {{ dateLabel(group.key) }}
+            {{ t('orders.group.orderedOn', { date: dateLabel(group.key) }) }}
           </span>
           <div class="flex-1 h-px bg-card-border" />
         </div>
@@ -2604,20 +2953,16 @@ function goPage(p) {
                  Only shown once a tag is applied; adding one happens from the ⋮ menu. -->
             <div v-if="order.tag" class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-2 z-10">
               <button v-if="NEW_ORDER_STATUSES.includes(order.status)" @click="toggleTagMenu(order, $event)"
-                class="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition"
-                :style="{ backgroundColor: order.tag.color + '22', borderColor: order.tag.color, color: order.tag.color }">
-                <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: order.tag.color }"></span>
+                class="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold text-text-primary transition"
+                :style="{ backgroundColor: order.tag.color + '22', borderColor: order.tag.color }">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" :style="{ backgroundColor: order.tag.color }"></span>
                 {{ order.tag.name }}
               </button>
               <span v-else
-                class="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold"
-                :style="{ backgroundColor: order.tag.color + '22', borderColor: order.tag.color, color: order.tag.color }">
-                <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: order.tag.color }"></span>
+                class="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold text-text-primary"
+                :style="{ backgroundColor: order.tag.color + '22', borderColor: order.tag.color }">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" :style="{ backgroundColor: order.tag.color }"></span>
                 {{ order.tag.name }}
-              </span>
-
-              <span v-if="order.ordered_at" class="text-xs text-text-muted whitespace-nowrap">
-                {{ timeSinceOrder(order) }}
               </span>
             </div>
 
@@ -2632,35 +2977,35 @@ function goPage(p) {
                    (order#/name) keep every card's store badge and onward content
                    starting at the same x position regardless of content length. -->
               <div class="shrink-0 w-[15ch] flex items-center">
-                <span @click.stop="copyOrderNumber(order, $event)" title="Click to copy"
+                <span @click.stop="copyOrderNumber(order, $event)" :title="t('orders.card.clickToCopy')"
                   class="font-bold font-mono text-base text-text-primary truncate cursor-pointer hover:text-accent transition">
                   {{ order.external_order_number }}
                 </span>
               </div>
               <!-- Buyer / recipient name — bold -->
               <div class="shrink-0 w-[30ch] flex items-center">
-                <span @click.stop="copyBuyerName(order, $event)" title="Click to copy"
-                  class="text-sm font-bold text-text-secondary truncate cursor-pointer hover:text-accent transition">
+                <span @click.stop="copyBuyerName(order, $event)" :title="t('orders.card.clickToCopy')"
+                  class="text-sm font-bold text-text-primary truncate cursor-pointer hover:text-accent transition">
                   {{ order.ship_to_name || order.customer_name }}
                 </span>
               </div>
               <span v-if="order.store_name"
-                class="text-xs px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 border border-gray-200 shrink-0">
+                class="text-xs font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 border border-gray-200 shrink-0">
                 {{ order.store_name }}
               </span>
               <span v-if="order.shipstation_sync_error"
                 :title="order.shipstation_sync_error"
                 class="inline-flex items-center gap-1.5 text-xs px-1.5 py-0.5 rounded bg-red-100 text-red-700 border border-red-200 shrink-0 font-semibold">
-                ⚠ Not synced to ShipStation
+                ⚠ {{ t('orders.card.notSyncedToShipStation') }}
                 <button @click="retrySync(order)" :disabled="resyncingOrderId === order.id"
                   class="underline hover:no-underline disabled:opacity-50">
-                  {{ resyncingOrderId === order.id ? 'Retrying…' : 'Retry Sync' }}
+                  {{ resyncingOrderId === order.id ? t('orders.card.retrying') : t('orders.card.retrySync') }}
                 </button>
               </span>
               <span v-if="order.sendError"
                 :title="order.sendError"
                 class="text-xs px-1.5 py-0.5 rounded bg-red-100 text-red-700 border border-red-200 shrink-0 font-semibold">
-                ⚠ Not sent to print
+                ⚠ {{ t('orders.card.notSentToPrint') }}
               </span>
             </div>
 
@@ -2669,7 +3014,7 @@ function goPage(p) {
               <div class="relative">
                 <button @click="toggleCostBreakdown(order)"
                   class="flex items-center gap-1.5 text-sm hover:bg-sidebar-bg rounded-lg px-1.5 py-0.5 -mx-1.5 transition">
-                  <span class="text-text-muted font-bold shrink-0">Order Cost</span>
+                  <span class="text-text-muted font-bold shrink-0">{{ t('orders.card.orderCost') }}</span>
                   <span class="font-bold text-blue-600 tabular-nums text-right inline-block" style="min-width: 6.5ch">
                     ${{ orderCostTotal(order).toFixed(2) }}
                   </span>
@@ -2682,19 +3027,19 @@ function goPage(p) {
                 <div @click.stop
                   class="absolute right-0 top-full mt-1 w-56 z-50 bg-white rounded-xl shadow-2xl border border-card-border p-3 space-y-1.5">
                   <div class="flex items-center justify-between text-xs">
-                    <span class="text-text-secondary">Item price</span>
+                    <span class="text-text-secondary">{{ t('orders.card.itemPrice') }}</span>
                     <span class="font-semibold text-text-primary tabular-nums">${{ Number(order.item_cost || 0).toFixed(2) }}</span>
                   </div>
                   <div class="flex items-center justify-between text-xs">
-                    <span class="text-text-secondary">Shipping</span>
+                    <span class="text-text-secondary">{{ t('orders.card.shipping') }}</span>
                     <span class="font-semibold text-text-primary tabular-nums">${{ Number(order.shipping_cost || 0).toFixed(2) }}</span>
                   </div>
                   <div v-if="Number(order.extra_print_area_fee) > 0" class="flex items-center justify-between text-xs">
-                    <span class="text-text-secondary">Extra print area</span>
+                    <span class="text-text-secondary">{{ t('orders.card.extraPrintArea') }}</span>
                     <span class="font-semibold text-text-primary tabular-nums">${{ Number(order.extra_print_area_fee).toFixed(2) }}</span>
                   </div>
                   <div class="border-t border-card-border pt-1.5 flex items-center justify-between text-xs">
-                    <span class="font-bold text-text-primary">Total</span>
+                    <span class="font-bold text-text-primary">{{ t('orders.card.total') }}</span>
                     <span class="font-bold text-blue-600 tabular-nums">${{ orderCostTotal(order).toFixed(2) }}</span>
                   </div>
                 </div>
@@ -2704,23 +3049,33 @@ function goPage(p) {
             </div><!-- /main-content header cell -->
 
             <!-- Shipping-column-matching cell: status badge + ⋮ menu -->
-            <div class="w-64 shrink-0 flex items-center justify-end gap-2 px-4 py-2.5">
-              <!-- Status badge — hide "new" label since the tab already communicates this;
-                   New Orders tab uses the left-border color as the status indicator instead -->
-              <span v-if="order.status !== 'new' && mainTab !== 'new_orders'"
-                class="text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0"
-                :class="STATUS_CLS[order.status] ?? 'bg-gray-100 text-gray-600'">
-                {{ STATUS_LABEL[order.status] ?? order.status }}
+            <div class="w-64 shrink-0 flex items-center justify-between gap-2 px-4 py-2.5">
+              <!-- Time since the order dropped on the marketplace (order.ordered_at =
+                   ShipStation's own orderDate) — left-aligned so it starts exactly where
+                   this cell does, i.e. right on the items/shipping divider below. Hidden
+                   once the order is no longer active (shipped/delivered/cancelled/refunded). -->
+              <span v-if="order.ordered_at && ACTIVE_STATUSES.includes(order.status)"
+                class="text-xs font-semibold whitespace-nowrap" :class="timeSinceOrderClass(order)" :title="t('orders.time.sinceOrderedTitle')">
+                {{ timeSinceOrder(order) }}
               </span>
+              <div class="flex items-center gap-2 ml-auto">
+                <!-- Status badge — hide "new" label since the tab already communicates this;
+                     New Orders tab uses the left-border color as the status indicator instead -->
+                <span v-if="mainTab === 'all' || (order.status !== 'new' && mainTab !== 'new_orders')"
+                  class="text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0"
+                  :class="STATUS_CLS[order.status] ?? 'bg-gray-100 text-gray-600'">
+                  {{ STATUS_LABEL[order.status] ?? order.status }}
+                </span>
 
-              <!-- ⋮ Order actions menu -->
-              <button @click="openActionsMenu(order, $event)"
-                title="Order actions"
-                class="w-7 h-7 rounded-full bg-white/90 border border-card-border shadow flex items-center justify-center hover:bg-sidebar-bg transition shrink-0">
-                <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-gray-700" viewBox="0 0 24 24" fill="currentColor">
-                  <circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/>
-                </svg>
-              </button>
+                <!-- ⋮ Order actions menu -->
+                <button @click="openActionsMenu(order, $event)"
+                  :title="t('orders.card.orderActions')"
+                  class="w-7 h-7 rounded-full bg-white/90 border border-card-border shadow flex items-center justify-center hover:bg-sidebar-bg transition shrink-0">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-gray-700" viewBox="0 0 24 24" fill="currentColor">
+                    <circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/>
+                  </svg>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -2750,7 +3105,7 @@ function goPage(p) {
                   <div v-if="mainTab === 'new_orders' && ['new','matching','ready'].includes(order.status)"
                     class="absolute top-1.5 right-1.5 z-10">
                     <button @click="toggleItemMenu(item)"
-                      title="Item actions"
+                      :title="t('orders.itemMenu.itemActions')"
                       class="w-7 h-7 rounded-full bg-white/90 border border-card-border shadow flex items-center justify-center hover:bg-sidebar-bg transition">
                       <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-gray-700" viewBox="0 0 24 24" fill="currentColor">
                         <circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/>
@@ -2761,34 +3116,34 @@ function goPage(p) {
                       class="absolute right-0 top-full mt-1 w-48 z-20 bg-white rounded-lg shadow-xl border border-card-border py-1">
                       <button v-if="item.is_matched" @click="openQuickVariantEdit(order, item)"
                         class="w-full text-left px-3 py-2 text-sm font-medium text-text-primary hover:bg-sidebar-bg">
-                        Edit Item
+                        {{ t('orders.itemMenu.editItem') }}
                       </button>
                       <button v-if="!item.personalization" @click="itemMenuOpenId = null; startPersonalizationEdit(item)"
                         class="w-full text-left px-3 py-2 text-sm font-medium text-text-primary hover:bg-sidebar-bg">
-                        Add Personalization
+                        {{ t('orders.itemMenu.addPersonalization') }}
                       </button>
                       <button @click="itemMenuOpenId = null; toggleDesignFree(order, item)"
                         :disabled="designFreeSaving === item.id"
                         class="w-full text-left px-3 py-2 text-sm font-medium text-text-primary hover:bg-sidebar-bg disabled:opacity-40">
-                        {{ item.is_design_free ? 'Unmark Design-Free' : 'Mark Design-Free' }}
+                        {{ item.is_design_free ? t('orders.itemMenu.unmarkDesignFree') : t('orders.itemMenu.markDesignFree') }}
                       </button>
                       <button @click="cloneItem(order, item)"
                         :disabled="!canEditItemContent(order, item) || cloningItemId === item.id"
-                        :title="canEditItemContent(order, item) ? '' : 'Match this item and get a rate first'"
+                        :title="canEditItemContent(order, item) ? '' : t('orders.itemMenu.matchFirstTitle')"
                         class="w-full text-left px-3 py-2 text-sm font-medium text-text-primary hover:bg-sidebar-bg disabled:opacity-40 disabled:cursor-not-allowed">
-                        {{ cloningItemId === item.id ? 'Cloning…' : 'Clone Item' }}
+                        {{ cloningItemId === item.id ? t('orders.itemMenu.cloning') : t('orders.itemMenu.cloneItem') }}
                       </button>
                       <button @click="itemMenuOpenId = null; openAddItem(order)"
                         :disabled="order.shipping_cost == null"
-                        :title="order.shipping_cost == null ? 'Get a shipping rate first' : ''"
+                        :title="order.shipping_cost == null ? t('orders.itemMenu.getRateFirstTitle') : ''"
                         class="w-full text-left px-3 py-2 text-sm font-medium text-text-primary hover:bg-sidebar-bg disabled:opacity-40 disabled:cursor-not-allowed">
-                        Add Item
+                        {{ t('orders.itemMenu.addItem') }}
                       </button>
                       <button @click="deleteItem(order, item)"
                         :disabled="!canDeleteItem(order, item) || deletingItemId === item.id"
-                        :title="canDeleteItem(order, item) ? '' : 'An order must have at least one item'"
+                        :title="canDeleteItem(order, item) ? '' : t('orders.itemMenu.deleteDisabledTitle')"
                         class="w-full text-left px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent">
-                        {{ deletingItemId === item.id ? 'Removing…' : 'Delete Item' }}
+                        {{ deletingItemId === item.id ? t('orders.itemMenu.removing') : t('orders.itemMenu.deleteItem') }}
                       </button>
                     </div>
                   </div>
@@ -2801,10 +3156,10 @@ function goPage(p) {
                       class="w-44 h-52 rounded-lg object-cover border border-card-border cursor-zoom-in" />
                     <div v-else
                       class="w-44 h-52 rounded-lg bg-gray-100 flex items-center justify-center text-text-muted text-[10px]">
-                      No image
+                      {{ t('orders.item.noImage') }}
                     </div>
                     <!-- Replace image button -->
-                    <label class="absolute bottom-1.5 left-1.5 w-6 h-6 rounded-full bg-white/90 shadow flex items-center justify-center cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity" title="Replace image">
+                    <label class="absolute bottom-1.5 left-1.5 w-6 h-6 rounded-full bg-white/90 shadow flex items-center justify-center cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity" :title="t('orders.item.replaceImageTitle')">
                       <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5 text-gray-700" viewBox="0 0 24 24" fill="currentColor">
                         <path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/>
                       </svg>
@@ -2828,27 +3183,27 @@ function goPage(p) {
                     <!-- Qty -->
                     <div class="text-sm text-text-secondary flex items-center gap-1.5">
                       <template v-if="quantityDraft[item.id] !== undefined">
-                        <span class="shrink-0">Qty:</span>
+                        <span class="shrink-0">{{ t('orders.item.qty') }}</span>
                         <input type="number" min="1" v-model.number="quantityDraft[item.id]"
                           @keyup.enter="saveQuantity(order, item)"
                           class="w-16 border border-gray-300 rounded px-1.5 py-0.5 text-sm text-text-primary focus:outline-none focus:border-accent" />
                         <button @click="saveQuantity(order, item)" :disabled="quantitySaving === item.id"
                           class="shrink-0 text-xs font-semibold text-accent hover:underline disabled:opacity-50">
-                          {{ quantitySaving === item.id ? 'Saving…' : 'Save' }}
+                          {{ quantitySaving === item.id ? t('common.saving') : t('common.save') }}
                         </button>
                         <button @click="delete quantityDraft[item.id]"
-                          class="shrink-0 text-xs text-text-muted hover:underline">Cancel</button>
+                          class="shrink-0 text-xs text-text-muted hover:underline">{{ t('common.cancel') }}</button>
                       </template>
                       <template v-else>
-                        Qty: <strong class="text-text-primary">{{ item.quantity }}</strong>
+                        {{ t('orders.item.qty') }} <strong class="text-text-primary">{{ item.quantity }}</strong>
                         <button @click="startQuantityEdit(item)"
                           :disabled="!canEditItemContent(order, item)"
-                          :title="canEditItemContent(order, item) ? '' : 'Match this item and get a rate first'"
+                          :title="canEditItemContent(order, item) ? '' : t('orders.itemMenu.matchFirstTitle')"
                           class="text-xs font-semibold text-accent hover:underline disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed">
-                          Edit
+                          {{ t('common.edit') }}
                         </button>
                       </template>
-                      <span v-if="item.is_manual" class="badge bg-sky-100 text-sky-800 text-[10px]">Manually Added</span>
+                      <span v-if="item.is_manual" class="badge bg-sky-100 text-sky-800 text-[10px]">{{ t('orders.item.manuallyAdded') }}</span>
                     </div>
 
                     <!-- PC product name (matched only) -->
@@ -2859,20 +3214,20 @@ function goPage(p) {
                     <!-- SKU -->
                     <div v-if="item.marketplace_sku || skuDraft[item.id] !== undefined" class="text-sm text-text-secondary flex items-center gap-1.5">
                       <template v-if="skuDraft[item.id] !== undefined">
-                        <span class="shrink-0">SKU:</span>
+                        <span class="shrink-0">{{ t('orders.item.sku') }}</span>
                         <input v-model="skuDraft[item.id]" @keyup.enter="saveSku(order, item)"
                           class="flex-1 min-w-0 border border-gray-300 rounded px-1.5 py-0.5 text-sm font-mono text-text-primary focus:outline-none focus:border-accent" />
                         <button @click="saveSku(order, item)" :disabled="skuSaving === item.id"
                           class="shrink-0 text-xs font-semibold text-accent hover:underline disabled:opacity-50">
-                          {{ skuSaving === item.id ? 'Saving…' : 'Save' }}
+                          {{ skuSaving === item.id ? t('common.saving') : t('common.save') }}
                         </button>
                         <button @click="delete skuDraft[item.id]"
-                          class="shrink-0 text-xs text-text-muted hover:underline">Cancel</button>
+                          class="shrink-0 text-xs text-text-muted hover:underline">{{ t('common.cancel') }}</button>
                       </template>
                       <template v-else>
-                        SKU: <strong class="font-mono text-text-primary">{{ item.marketplace_sku }}</strong>
+                        {{ t('orders.item.sku') }} <strong class="font-mono text-text-primary">{{ item.marketplace_sku }}</strong>
                         <button @click="startSkuEdit(item)"
-                          class="text-xs font-semibold text-accent hover:underline">Edit</button>
+                          class="text-xs font-semibold text-accent hover:underline">{{ t('common.edit') }}</button>
                       </template>
                     </div>
 
@@ -2884,10 +3239,10 @@ function goPage(p) {
                             @mouseenter="formatOptions(item.raw_options).length && showOriginTooltip(item, $event)"
                             @mouseleave="hideOriginTooltip">
                             <div v-if="item.pc_variant_size" class="text-sm text-text-secondary">
-                              {{ item.pc_variant1_label || 'Size' }}: <strong class="text-text-primary">{{ item.pc_variant_size }}</strong>
+                              {{ item.pc_variant1_label || t('orders.item.sizeLabel') }}: <strong class="text-text-primary">{{ item.pc_variant_size }}</strong>
                             </div>
                             <div v-if="item.pc_variant_color" class="text-sm text-text-secondary">
-                              {{ item.pc_variant2_label || 'Color' }}: <strong class="text-text-primary">{{ item.pc_variant_color }}</strong>
+                              {{ item.pc_variant2_label || t('orders.item.colorLabel') }}: <strong class="text-text-primary">{{ item.pc_variant_color }}</strong>
                             </div>
                           </div>
                         </template>
@@ -2907,12 +3262,12 @@ function goPage(p) {
                       <button
                         v-if="!item.is_matched && mainTab === 'new_orders' && ['new','matching','ready'].includes(order.status)"
                         @click="openMatch(order, item)"
-                        title="Match product"
+                        :title="t('orders.item.matchProductTitle')"
                         class="shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-semibold transition bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100">
                         <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
                           <path d="M16 17H5v-3l-4 4 4 4v-3h13v-6h-2v4zM3 7h11v3l4-4-4-4v3H3v6h2V7z"/>
                         </svg>
-                        Match
+                        {{ t('orders.item.match') }}
                       </button>
                     </div>
 
@@ -2920,23 +3275,30 @@ function goPage(p) {
                     <div v-if="item.personalization || editingPersonalizationId === item.id" class="text-sm text-text-secondary select-none">
                       <template v-if="editingPersonalizationId === item.id">
                         <div class="flex items-start gap-1.5">
-                          <span class="shrink-0 mt-0.5">Personalization:</span>
+                          <span class="shrink-0 mt-0.5">{{ t('orders.item.personalization') }}</span>
                           <textarea ref="personalizationTextarea" v-model="personalizationDraft" rows="1"
                             @input="autoGrowTextarea($event.target)"
                             class="flex-1 min-w-0 border border-gray-300 rounded px-2 py-0.5 text-sm text-text-primary focus:outline-none focus:border-accent resize-none overflow-hidden"></textarea>
                           <button @click="savePersonalization(order, item)" :disabled="personalizationSaving"
                             class="shrink-0 text-xs font-semibold text-accent hover:underline disabled:opacity-50 mt-0.5">
-                            {{ personalizationSaving ? 'Saving…' : 'Save' }}
+                            {{ personalizationSaving ? t('common.saving') : t('common.save') }}
                           </button>
                           <button @click="editingPersonalizationId = null"
-                            class="shrink-0 text-xs text-text-muted hover:underline mt-0.5">Cancel</button>
+                            class="shrink-0 text-xs text-text-muted hover:underline mt-0.5">{{ t('common.cancel') }}</button>
                         </div>
                       </template>
                       <template v-else>
                         <div class="flex items-start gap-1.5">
-                          <span class="min-w-0">Personalization: <strong :title="mainTab === 'completed' ? undefined : item.personalization" :class="['text-text-primary select-text', mainTab === 'completed' ? '' : 'cursor-help']">{{ item.personalization }}</strong></span>
+                          <span class="min-w-0">{{ t('orders.item.personalization') }} <strong :title="mainTab === 'completed' ? undefined : item.personalization" :class="['text-text-primary select-text', mainTab === 'completed' ? '' : 'cursor-help']">{{ item.personalization }}</strong></span>
                           <button @click="startPersonalizationEdit(item)"
-                            class="shrink-0 text-xs font-semibold text-accent hover:underline">Edit</button>
+                            class="shrink-0 text-xs font-semibold text-accent hover:underline">{{ t('common.edit') }}</button>
+                          <!-- Canva integration: hidden for now, re-enable when ready (flow untouched below) -->
+                          <button v-if="false && mainTab === 'new_orders' && item.is_matched" @click="openCanvaModal(order, item)"
+                            class="shrink-0 text-xs font-semibold text-accent hover:underline">{{ t('orders.canva.generateButton') }}</button>
+                          <button v-if="mainTab === 'new_orders' && item.is_matched" @click="openCdModal(order, item)"
+                            :title="t('orders.customDesign.generateButton')" class="shrink-0 -my-0.5">
+                            <img :src="iconMagicWand" class="w-5 h-5" :alt="t('orders.customDesign.generateButton')" />
+                          </button>
                         </div>
                       </template>
                     </div>
@@ -2961,9 +3323,9 @@ function goPage(p) {
                 <div v-if="mainTab === 'new_orders' && item.is_matched && item.is_design_free"
                   class="flex-1 min-w-0 border-l border-card-border pt-1 pb-4 px-4 flex items-center">
                   <p class="text-sm text-text-secondary">
-                    Marked design-free — this item won't need a design and will never be placed on a gang sheet.
+                    {{ t('orders.item.designFreeMessage') }}
                     <button @click="toggleDesignFree(order, item)" :disabled="designFreeSaving === item.id"
-                      class="font-semibold text-accent hover:underline disabled:opacity-50">Undo</button>
+                      class="font-semibold text-accent hover:underline disabled:opacity-50">{{ t('orders.item.undo') }}</button>
                   </p>
                 </div>
 
@@ -2990,21 +3352,23 @@ function goPage(p) {
                     @drop.prevent="e => { dragOverTarget = null; addDesignFiles(item, e.dataTransfer.files) }">
                     <div class="flex gap-3 w-max">
 
-                      <!-- Saved cards (SkuDesign library entries) -->
-                      <div v-for="design in item.designs" :key="design.id"
-                        class="relative group shrink-0 w-40 flex flex-col">
+                      <!-- Saved cards (SkuDesign library entries) — matched ones first, non-matched dimmed -->
+                      <div v-for="design in sortedDesigns(item)" :key="design.id"
+                        :data-design-card="`${item.id}:${design.print_area_name}`"
+                        class="relative group shrink-0 w-40 flex flex-col transition-opacity"
+                        :class="design.is_matched ? '' : 'opacity-50'">
                         <!-- Matched badge: sits on the top border of the card (half above, half below).
                              Visible because the strip has pt-3 padding that is not clipped by overflow-x-auto. -->
                         <span v-if="design.is_matched"
                           class="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 text-xs font-bold bg-accent text-white rounded px-2 py-0.5 leading-tight whitespace-nowrap ring-2 ring-white">
-                          Matched
+                          {{ t('orders.design.matched') }}
                         </span>
                         <div class="relative w-40 h-40 rounded-lg border overflow-hidden"
                           :class="design.is_matched ? 'border-accent' : 'border-card-border'"
                           :style="CHECKER_BG">
-                          <span v-if="item.personalization" title="This design is specific to this item's personalization — not the shared standard design."
+                          <span v-if="item.personalization" :title="t('orders.design.customTitle')"
                             class="absolute bottom-1.5 right-1.5 z-10 text-[10px] font-bold bg-purple-600 text-white rounded px-1.5 py-0.5 leading-tight whitespace-nowrap">
-                            Custom
+                            {{ t('orders.design.custom') }}
                           </span>
                           <img :src="design.file" :alt="design.print_area_name"
                             class="w-full h-full object-contain cursor-zoom-in"
@@ -3013,16 +3377,16 @@ function goPage(p) {
                             class="absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-white/80 shadow flex items-center justify-center text-gray-500 text-xs opacity-0 group-hover:opacity-100 transition-opacity">🔍</button>
                           <button v-if="auth.user?.profile?.can_resize_designs"
                             @mousedown.stop @click.stop="openResizePopup(order, item, design, $event)"
-                            title="Adjust print size"
+                            :title="t('orders.design.adjustPrintSizeTitle')"
                             class="absolute top-9 left-1.5 w-6 h-6 rounded-full bg-white/80 shadow flex items-center justify-center text-gray-500 text-xs opacity-0 group-hover:opacity-100 transition-opacity">📏</button>
                           <button @mousedown.stop @click.stop="deleteDesign(order, item, design)"
                             class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-red-500 shadow flex items-center justify-center text-white text-xs font-bold opacity-0 group-hover:opacity-100 transition-opacity">✕</button>
                         </div>
                         <div class="flex gap-1 mt-1.5">
-                          <span class="flex-1 min-w-0 text-center text-sm font-semibold text-text-primary bg-gray-100 rounded px-1 py-0.5 truncate">{{ design.print_area_name }}</span>
-                          <span class="flex-1 min-w-0 text-center text-sm font-semibold rounded px-1 py-0.5 truncate"
+                          <span class="flex-1 min-w-0 text-center text-xs font-semibold tracking-tight text-text-primary bg-gray-100 rounded px-1 py-0.5 truncate" style="word-spacing:-1px">{{ design.print_area_name }}</span>
+                          <span class="flex-1 min-w-0 text-center text-xs font-semibold tracking-tight rounded px-1 py-0.5 truncate" style="word-spacing:-1px"
                             :class="design.color_scope === 'dark' ? 'bg-gray-800 text-white' : design.color_scope === 'light' ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-text-primary'">
-                            {{ design.color_scope === 'all' ? 'All Shirts' : design.color_scope === 'dark' ? 'Dark Shirts' : design.color_scope === 'light' ? 'Light Shirts' : design.specific_color }}
+                            {{ design.color_scope === 'all' ? t('orders.design.allShirts') : design.color_scope === 'dark' ? t('orders.design.darkShirts') : design.color_scope === 'light' ? t('orders.design.lightShirts') : design.specific_color }}
                           </span>
                         </div>
                       </div>
@@ -3040,7 +3404,7 @@ function goPage(p) {
                             @drop.prevent.stop="e => { dragOverTarget = null; replaceDraftFile(item, draft._id, e.dataTransfer.files) }">
                             <img :src="draft.preview" class="w-full h-full object-contain" />
                             <div class="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                              <span class="text-white text-xs font-semibold">Change</span>
+                              <span class="text-white text-xs font-semibold">{{ t('orders.design.change') }}</span>
                             </div>
                             <input type="file" accept=".png,image/png" class="hidden"
                               @change="e => replaceDraftFile(item, draft._id, e.target.files)" />
@@ -3055,16 +3419,20 @@ function goPage(p) {
                           <!-- Two independent triggers — print area / color — each opens its own
                                popover (Teleported to body, see below, since this card sits inside an
                                overflow-x-auto strip that would otherwise clip them) -->
-                          <div class="mt-1.5 flex gap-1">
+                          <div class="mt-1.5 flex gap-0.5">
                             <button type="button" @mousedown.stop @click.stop="toggleDraftPicker(draft, 'area', $event)"
-                              class="flex-1 min-w-0 flex items-center justify-between gap-0.5 text-sm font-semibold text-text-primary bg-gray-100 rounded px-1.5 py-1 hover:bg-gray-200 transition">
-                              <span class="truncate">{{ draft.print_area_name }}</span>
-                              <span class="text-text-muted shrink-0 text-sm">▾</span>
+                              class="flex-1 min-w-0 flex items-center justify-between text-xs font-semibold tracking-tight bg-gray-100 rounded px-1 py-1 hover:bg-gray-200 transition"
+                              style="word-spacing:-1px"
+                              :class="draft.print_area_name ? 'text-text-primary' : 'text-text-muted'">
+                              <span class="truncate">{{ areaSummaryLabel(draft) }}</span>
+                              <span class="text-text-muted shrink-0 text-[8px] ml-0.5">▾</span>
                             </button>
                             <button type="button" @mousedown.stop @click.stop="toggleDraftPicker(draft, 'color', $event)"
-                              class="flex-1 min-w-0 flex items-center justify-between gap-0.5 text-sm font-semibold text-text-primary bg-gray-100 rounded px-1.5 py-1 hover:bg-gray-200 transition">
+                              class="flex-1 min-w-0 flex items-center justify-between text-xs font-semibold tracking-tight bg-gray-100 rounded px-1 py-1 hover:bg-gray-200 transition"
+                              style="word-spacing:-1px"
+                              :class="draft.color_scope ? 'text-text-primary' : 'text-text-muted'">
                               <span class="truncate">{{ colorSummaryLabel(draft) }}</span>
-                              <span class="text-text-muted shrink-0 text-sm">▾</span>
+                              <span class="text-text-muted shrink-0 text-[8px] ml-0.5">▾</span>
                             </button>
                           </div>
 
@@ -3097,12 +3465,12 @@ function goPage(p) {
                           :disabled="_getSaving(item.id)"
                           class="rounded-lg text-sm font-bold text-white disabled:opacity-50 transition px-6 py-2.5"
                           style="background-color:#3EB489">
-                          {{ _getSaving(item.id) ? 'Saving…' : item.designs?.length ? 'Update' : 'Save' }}
+                          {{ _getSaving(item.id) ? t('common.saving') : item.designs?.length ? t('orders.design.update') : t('common.save') }}
                         </button>
                         <div class="mt-1 h-[20px] flex items-center">
                           <span v-if="_getDrafts(item.id).some(d => d.error)"
-                            title="Some designs failed. Fix errors and try again."
-                            class="text-[10px] text-red-600 truncate">Fix errors</span>
+                            :title="t('orders.design.fixErrorsTitle')"
+                            class="text-[10px] text-red-600 truncate">{{ t('orders.design.fixErrors') }}</span>
                         </div>
                       </div>
 
@@ -3116,17 +3484,25 @@ function goPage(p) {
                   class="flex-1 min-w-0 border-l border-card-border pt-1 pb-4">
                   <div class="overflow-x-auto px-4 pt-3 pb-1" style="scrollbar-width:none; -ms-overflow-style:none">
                     <div class="flex gap-3 w-max">
-                      <div v-for="design in item.designs" :key="design.id" class="relative shrink-0 w-40 flex flex-col">
-                        <div class="relative w-40 h-40 rounded-lg border border-card-border overflow-hidden" :style="CHECKER_BG">
+                      <div v-for="design in sortedDesigns(item)" :key="design.id"
+                        class="relative shrink-0 w-40 flex flex-col transition-opacity"
+                        :class="design.is_matched ? '' : 'opacity-50'">
+                        <span v-if="design.is_matched"
+                          class="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 text-xs font-bold bg-accent text-white rounded px-2 py-0.5 leading-tight whitespace-nowrap ring-2 ring-white">
+                          {{ t('orders.design.matched') }}
+                        </span>
+                        <div class="relative w-40 h-40 rounded-lg border overflow-hidden"
+                          :class="design.is_matched ? 'border-accent' : 'border-card-border'"
+                          :style="CHECKER_BG">
                           <img :src="design.file" :alt="design.print_area_name"
                             class="w-full h-full object-contain cursor-zoom-in"
                             @click="zoomedImage = design.file; zoomedImageKind = 'design'" />
                         </div>
                         <div class="flex gap-1 mt-1.5">
-                          <span class="flex-1 min-w-0 text-center text-sm font-semibold text-text-primary bg-gray-100 rounded px-1 py-0.5 truncate">{{ design.print_area_name }}</span>
-                          <span class="flex-1 min-w-0 text-center text-sm font-semibold rounded px-1 py-0.5 truncate"
+                          <span class="flex-1 min-w-0 text-center text-xs font-semibold tracking-tight text-text-primary bg-gray-100 rounded px-1 py-0.5 truncate" style="word-spacing:-1px">{{ design.print_area_name }}</span>
+                          <span class="flex-1 min-w-0 text-center text-xs font-semibold tracking-tight rounded px-1 py-0.5 truncate" style="word-spacing:-1px"
                             :class="design.color_scope === 'dark' ? 'bg-gray-800 text-white' : design.color_scope === 'light' ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-text-primary'">
-                            {{ design.color_scope === 'all' ? 'All Shirts' : design.color_scope === 'dark' ? 'Dark Shirts' : design.color_scope === 'light' ? 'Light Shirts' : design.specific_color }}
+                            {{ design.color_scope === 'all' ? t('orders.design.allShirts') : design.color_scope === 'dark' ? t('orders.design.darkShirts') : design.color_scope === 'light' ? t('orders.design.lightShirts') : design.specific_color }}
                           </span>
                         </div>
                       </div>
@@ -3136,7 +3512,7 @@ function goPage(p) {
                 <div v-else-if="item.is_matched && item.is_design_free"
                   class="flex-1 min-w-0 border-l border-card-border pt-1 pb-4 px-4 flex items-center">
                   <span class="inline-flex items-center gap-1.5 text-sm font-bold text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                    NO DESIGN — PRINT BLANK
+                    {{ t('orders.item.noDesignPrintBlank') }}
                   </span>
                 </div>
                 </div><!-- /per-item row -->
@@ -3148,20 +3524,20 @@ function goPage(p) {
                 class="border-t border-amber-100 px-4 py-1 bg-amber-50 text-[14.5px] text-amber-800 flex items-start gap-1.5">
                 <img :src="iconBuyerNote" class="w-5 h-5 shrink-0 mt-0.5" alt="" />
                 <template v-if="editingBuyerNoteId === order.id">
-                  <span class="font-semibold shrink-0 mt-0.5">Buyer Note:</span>
+                  <span class="font-semibold shrink-0 mt-0.5">{{ t('orders.notes.buyerNote') }}</span>
                   <textarea ref="buyerNoteTextarea" v-model="buyerNoteDraft" rows="1" maxlength="350"
                     @input="autoGrowTextarea($event.target)"
                     class="flex-1 min-w-0 border border-gray-300 rounded px-2 py-1 text-[14.5px] text-text-primary focus:outline-none focus:border-accent resize-none overflow-hidden"></textarea>
                   <button @click="saveBuyerNote(order)" :disabled="buyerNoteSaving"
                     class="shrink-0 text-sm font-semibold text-accent hover:underline disabled:opacity-50 mt-0.5">
-                    {{ buyerNoteSaving ? 'Saving…' : 'Save' }}
+                    {{ buyerNoteSaving ? t('common.saving') : t('common.save') }}
                   </button>
-                  <button @click="editingBuyerNoteId = null" class="shrink-0 text-sm text-text-muted hover:underline mt-0.5">Cancel</button>
+                  <button @click="editingBuyerNoteId = null" class="shrink-0 text-sm text-text-muted hover:underline mt-0.5">{{ t('common.cancel') }}</button>
                 </template>
                 <template v-else>
-                  <span class="flex-1 min-w-0 break-words"><span class="font-semibold">Buyer Note:</span> {{ order.buyer_note }}</span>
+                  <span class="flex-1 min-w-0 break-words"><span class="font-semibold">{{ t('orders.notes.buyerNote') }}</span> {{ order.buyer_note }}</span>
                   <button v-if="['new','matching','ready'].includes(order.status)" @click="startBuyerNoteEdit(order)"
-                    class="shrink-0 font-semibold text-accent hover:underline mt-0.5">Edit</button>
+                    class="shrink-0 font-semibold text-accent hover:underline mt-0.5">{{ t('common.edit') }}</button>
                 </template>
               </div>
 
@@ -3169,20 +3545,20 @@ function goPage(p) {
                 class="border-t border-blue-100 px-4 py-1 bg-blue-50 text-[14.5px] text-blue-800 flex items-start gap-1.5">
                 <img :src="iconInternalNote" class="w-5 h-5 shrink-0 mt-0.5" alt="" />
                 <template v-if="editingInternalNoteId === order.id">
-                  <span class="font-semibold shrink-0 mt-0.5">Internal Note:</span>
+                  <span class="font-semibold shrink-0 mt-0.5">{{ t('orders.notes.internalNote') }}</span>
                   <textarea ref="internalNoteTextarea" v-model="internalNoteDraft" rows="1" maxlength="350"
                     @input="autoGrowTextarea($event.target)"
                     class="flex-1 min-w-0 border border-gray-300 rounded px-2 py-1 text-[14.5px] text-text-primary focus:outline-none focus:border-accent resize-none overflow-hidden"></textarea>
                   <button @click="saveInternalNote(order)" :disabled="internalNoteSaving"
                     class="shrink-0 text-sm font-semibold text-accent hover:underline disabled:opacity-50 mt-0.5">
-                    {{ internalNoteSaving ? 'Saving…' : 'Save' }}
+                    {{ internalNoteSaving ? t('common.saving') : t('common.save') }}
                   </button>
-                  <button @click="editingInternalNoteId = null" class="shrink-0 text-sm text-text-muted hover:underline mt-0.5">Cancel</button>
+                  <button @click="editingInternalNoteId = null" class="shrink-0 text-sm text-text-muted hover:underline mt-0.5">{{ t('common.cancel') }}</button>
                 </template>
                 <template v-else>
-                  <span class="flex-1 min-w-0 break-words"><span class="font-semibold">Internal Note:</span> {{ order.internal_note }}</span>
+                  <span class="flex-1 min-w-0 break-words"><span class="font-semibold">{{ t('orders.notes.internalNote') }}</span> {{ order.internal_note }}</span>
                   <button v-if="['new','matching','ready'].includes(order.status)" @click="startInternalNoteEdit(order)"
-                    class="shrink-0 font-semibold text-accent hover:underline mt-0.5">Edit</button>
+                    class="shrink-0 font-semibold text-accent hover:underline mt-0.5">{{ t('common.edit') }}</button>
                 </template>
               </div>
 
@@ -3190,23 +3566,23 @@ function goPage(p) {
                 class="border-t border-pink-100 pl-6 pr-4 py-2 bg-pink-50 text-[14.5px] text-pink-800 flex items-start gap-1.5">
                 <img :src="iconGiftNote" class="w-5 h-5 shrink-0 mt-0.5" alt="" />
                 <template v-if="editingGiftId === order.id">
-                  <span class="font-semibold shrink-0 mt-0.5">Gift Note:</span>
+                  <span class="font-semibold shrink-0 mt-0.5">{{ t('orders.notes.giftNote') }}</span>
                   <textarea ref="giftNoteTextarea" v-model="giftMessageDraft" rows="1" maxlength="350"
                     @input="autoGrowTextarea($event.target)"
                     class="flex-1 min-w-0 border border-gray-300 rounded px-2 py-1 text-[14.5px] text-text-primary focus:outline-none focus:border-accent resize-none overflow-hidden"></textarea>
                   <button @click="saveGiftMessage(order)" :disabled="giftSaving"
                     class="shrink-0 text-sm font-semibold text-accent hover:underline disabled:opacity-50 mt-0.5">
-                    {{ giftSaving ? 'Saving…' : 'Save' }}
+                    {{ giftSaving ? t('common.saving') : t('common.save') }}
                   </button>
-                  <button @click="editingGiftId = null" class="shrink-0 text-sm text-text-muted hover:underline mt-0.5">Cancel</button>
+                  <button @click="editingGiftId = null" class="shrink-0 text-sm text-text-muted hover:underline mt-0.5">{{ t('common.cancel') }}</button>
                 </template>
                 <template v-else>
                   <span class="min-w-0 break-words" :class="order.gift_message ? 'flex-1' : 'shrink-0'">
-                    <span class="font-semibold">Gift Order</span><template v-if="order.gift_message"> — {{ order.gift_message }}</template>
+                    <span class="font-semibold">{{ t('orders.notes.giftOrder') }}</span><template v-if="order.gift_message"> — {{ order.gift_message }}</template>
                   </span>
                   <button v-if="['new','matching','ready'].includes(order.status)" @click="startGiftEdit(order)"
                     class="shrink-0 font-semibold text-accent hover:underline mt-0.5">
-                    {{ order.gift_message ? 'Edit' : '+ Add Gift Note' }}
+                    {{ order.gift_message ? t('common.edit') : t('orders.notes.addGiftNote') }}
                   </button>
                 </template>
               </div>
@@ -3215,11 +3591,11 @@ function goPage(p) {
               <div v-if="order.reship_info" class="border-t border-purple-100 px-4 py-2 bg-purple-50 text-xs text-purple-800">
                 <span class="font-medium">
                   {{ order.reship_info.role === 'reship'
-                      ? '↩ This is a reship'
-                      : (order.reship_info.request_type === 'refund' ? '↩ Refund ' : '↩ Reship ') + order.reship_info.status }}
+                      ? t('orders.reship.thisIsAReship')
+                      : (order.reship_info.request_type === 'refund' ? t('orders.reship.refundPrefix') : t('orders.reship.reshipPrefix')) + order.reship_info.status }}
                 </span>
                 <span v-if="order.reship_info.request_type === 'refund' && order.reship_info.refund_amount != null">
-                  — ${{ order.reship_info.refund_amount }} credited
+                  — ${{ order.reship_info.refund_amount }} {{ t('orders.reship.credited') }}
                 </span>
                 <span v-if="order.reship_info.reason_display"> — {{ order.reship_info.reason_display }}</span>
                 <span v-if="order.reship_info.note"> · {{ order.reship_info.note }}</span>
@@ -3229,7 +3605,7 @@ function goPage(p) {
               <div v-if="mainTab === 'completed' && order.label_url"
                 class="px-4 py-3 border-t border-card-border">
                 <a :href="order.label_url" target="_blank" class="btn-secondary text-xs py-1.5 px-3">
-                  Download Label
+                  {{ t('orders.completedPanel.downloadLabel') }}
                 </a>
               </div>
 
@@ -3245,10 +3621,10 @@ function goPage(p) {
                     class="font-bold leading-tight text-sm"
                     :class="isOverdue(order.ship_by_date) ? 'text-red-600' : 'text-text-primary'">
                     <span v-if="isOverdue(order.ship_by_date)" class="mr-0.5">⚠</span>
-                    Ship by {{ formatDate(order.ship_by_date) }}
+                    {{ t('orders.shipPanel.shipBy', { date: formatDate(order.ship_by_date) }) }}
                   </div>
                   <div v-if="order.ordered_at" class="text-text-primary text-xs mt-0.5">
-                    Ordered {{ formatDate(order.ordered_at?.slice(0,10)) }}
+                    {{ t('orders.shipPanel.ordered', { date: formatDate(order.ordered_at?.slice(0,10)) }) }}
                   </div>
                 </div>
               </div>
@@ -3257,18 +3633,16 @@ function goPage(p) {
               <!-- Ship to -->
               <div class="border-t border-card-border pt-1">
                 <div class="flex items-center justify-between mb-1">
-                  <span class="text-[11px] font-semibold text-text-muted uppercase tracking-wide">Ship to</span>
-                  <button @click="startAddressEdit(order)" class="text-[11px] text-accent hover:underline">✏ Edit</button>
+                  <span class="text-[11px] font-semibold text-text-muted uppercase tracking-wide">{{ t('orders.shipPanel.shipTo') }}</span>
+                  <button v-if="NEW_ORDER_STATUSES.includes(order.status)" @click="startAddressEdit(order)"
+                    class="text-[11px] text-accent hover:underline">{{ t('orders.shipPanel.edit') }}</button>
                 </div>
                 <div class="space-y-0 text-sm leading-tight">
                   <div class="font-bold text-text-primary text-[14px] leading-tight">{{ order.ship_to_name }}</div>
                   <div v-if="order.ship_to_company" class="text-text-secondary leading-tight">{{ order.ship_to_company }}</div>
                   <div class="text-text-secondary leading-tight">{{ order.ship_to_address1 }}</div>
                   <div v-if="order.ship_to_address2" class="text-text-secondary leading-tight">{{ order.ship_to_address2 }}</div>
-                  <div class="text-text-secondary leading-tight">
-                    {{ order.ship_to_city }}<span v-if="order.ship_to_state">, {{ order.ship_to_state }}</span>
-                    <span v-if="order.ship_to_postal_code"> {{ order.ship_to_postal_code }}</span>
-                  </div>
+                  <div class="text-text-secondary leading-tight">{{ [order.ship_to_city, order.ship_to_state].filter(Boolean).join(', ') }}{{ order.ship_to_postal_code ? ' ' + order.ship_to_postal_code : '' }}</div>
                   <div v-if="order.ship_to_country && order.ship_to_country !== 'US'"
                     class="text-text-muted leading-tight">{{ order.ship_to_country }}</div>
                   <div v-if="order.address_status === 'validated'"
@@ -3276,17 +3650,17 @@ function goPage(p) {
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5 shrink-0">
                       <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.857-9.567a.75.75 0 00-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 10-1.06 1.061l2.5 2.5a.75.75 0 001.137-.089l4-5.5z" clip-rule="evenodd" />
                     </svg>
-                    Address validated
+                    {{ t('orders.shipPanel.addressValidated') }}
                   </div>
                   <div v-else-if="order.address_status === 'warning'"
                     class="text-[11px] font-semibold text-amber-600 mt-1"
-                    title="ShipStation flagged this address (e.g. apartment/suite not found). A label can still be created — worth a quick check.">
-                    ⚠ Address warning — check apt/suite
+                    :title="t('orders.shipPanel.addressWarningTitle')">
+                    {{ t('orders.shipPanel.addressWarning') }}
                   </div>
                   <div v-else-if="order.address_status === 'failed'"
                     class="text-[11px] font-semibold text-red-600 mt-1"
-                    title="ShipStation could not validate this address. Please review it before sending to print.">
-                    ✕ Address validation failed
+                    :title="t('orders.shipPanel.addressFailedTitle')">
+                    {{ t('orders.shipPanel.addressFailed') }}
                   </div>
                 </div>
               </div>
@@ -3296,17 +3670,17 @@ function goPage(p) {
                 <div class="flex items-center justify-between mb-0.5">
                   <span class="text-xs text-text-muted truncate">
                     <template v-if="order.requested_service">
-                      <span class="font-semibold uppercase tracking-wide">Req. Shipping:</span>
+                      <span class="font-semibold uppercase tracking-wide">{{ t('orders.shippingBlock.reqShipping') }}</span>
                       {{ formatRequestedService(order.requested_service) }}
                     </template>
                     <template v-else>
-                      <span class="font-semibold uppercase tracking-wide">Shipping</span>
+                      <span class="font-semibold uppercase tracking-wide">{{ t('orders.shippingBlock.shipping') }}</span>
                     </template>
                   </span>
                   <button v-if="mainTab === 'new_orders' && order.unmatched_count === 0 && !orderRateState(order.id).loading && !order.selected_carrier_code"
                     @click="openRatesModal(order, $event)"
                     class="text-xs text-accent hover:underline shrink-0">
-                    Select
+                    {{ t('orders.shippingBlock.select') }}
                   </button>
                 </div>
 
@@ -3333,7 +3707,7 @@ function goPage(p) {
                     :class="order.shipping_category === c.value
                       ? ['border-[#ffcf68] bg-[#ffcf68] text-black font-semibold', c.value !== 'standard' ? 'animate-pulse' : '']
                       : 'border-card-border text-text-muted hover:border-gray-300 hover:text-text-primary'"
-                    :title="order.shipping_category === c.value ? '' : `Rush to ${c.label} shipping`">
+                    :title="order.shipping_category === c.value ? '' : t('orders.shippingBlock.rushToTitle', { label: c.label })">
                     {{ c.label }}
                   </button>
                 </div>
@@ -3357,7 +3731,7 @@ function goPage(p) {
                       <span class="text-text-muted text-xs">{{ ratesModalOrder?.id === order.id ? '▴' : '▾' }}</span>
                     </span>
                   </button>
-                  <div v-else-if="orderRateState(order.id).loading" class="text-text-muted text-sm">Fetching rates…</div>
+                  <div v-else-if="orderRateState(order.id).loading" class="text-text-muted text-sm">{{ t('orders.shippingBlock.fetchingRates') }}</div>
                   <button v-else-if="order.default_shipping_option"
                     @click="openRatesModal(order, $event)"
                     class="w-full flex items-center justify-between gap-2 text-sm rounded-lg border px-2 py-1.5 transition"
@@ -3371,12 +3745,12 @@ function goPage(p) {
                         {{ order.default_shipping_option.service_name || titleCase(order.default_shipping_option.service_code) }}
                       </span>
                     </span>
-                    <span class="text-text-muted text-xs italic shrink-0">{{ ratesModalOrder?.id === order.id ? '▴' : '▾' }} Select</span>
+                    <span class="text-text-muted text-xs italic shrink-0">{{ ratesModalOrder?.id === order.id ? '▴' : '▾' }} {{ t('orders.shippingBlock.select') }}</span>
                   </button>
-                  <div v-else class="text-text-muted text-sm italic">Not selected</div>
+                  <div v-else class="text-text-muted text-sm italic">{{ t('orders.shippingBlock.notSelected') }}</div>
                 </div>
                 <div v-else-if="mainTab === 'new_orders'" class="text-text-muted text-sm italic">
-                  Match items to enable
+                  {{ t('orders.shippingBlock.matchItemsToEnable') }}
                 </div>
               </div>
               <!-- /shipping -->
@@ -3387,19 +3761,19 @@ function goPage(p) {
                 <span class="hidden">{{ ensureLabelPreview(order) }}</span>
                 <div class="flex items-center justify-between mb-1.5">
                   <span class="text-[11px] font-semibold text-text-muted uppercase tracking-wide">
-                    {{ (labelPanelIndex[order.id] || 0) === 0 ? 'Shipping Label' : 'Ship to' }}
+                    {{ (labelPanelIndex[order.id] || 0) === 0 ? t('orders.labelPanel.shippingLabel') : t('orders.labelPanel.shipTo') }}
                   </span>
                   <div class="flex items-center gap-1.5">
-                    <button v-if="NEW_ORDER_STATUSES.includes(order.status)" @click="removeLabel(order)" title="Remove label"
+                    <button v-if="NEW_ORDER_STATUSES.includes(order.status)" @click="removeLabel(order)" :title="t('orders.labelPanel.removeLabelTitle')"
                       class="text-text-muted hover:text-red-600 p-0.5 leading-none">
                       <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M4 7h16M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3m3 0-1 13a2 2 0 01-2 2H8a2 2 0 01-2-2L5 7h14z"
                           stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>
-                    <button @click="flipLabelPanel(order)" title="Previous"
+                    <button @click="flipLabelPanel(order)" :title="t('orders.labelPanel.previousTitle')"
                       class="text-text-muted hover:text-text-primary px-1 text-xl leading-none font-bold">‹</button>
-                    <button @click="flipLabelPanel(order)" title="Next"
+                    <button @click="flipLabelPanel(order)" :title="t('orders.labelPanel.nextTitle')"
                       class="text-text-muted hover:text-text-primary px-1 text-xl leading-none font-bold">›</button>
                   </div>
                 </div>
@@ -3409,7 +3783,7 @@ function goPage(p) {
                   <img v-if="labelPreviewUrls[order.id]" :src="labelPreviewUrls[order.id]"
                     @click="zoomedImage = labelPreviewUrls[order.id]; zoomedImageKind = 'item'"
                     class="max-w-full max-h-56 object-contain cursor-zoom-in" />
-                  <div v-else class="text-text-muted text-xs italic">Loading label…</div>
+                  <div v-else class="text-text-muted text-xs italic">{{ t('orders.labelPanel.loadingLabel') }}</div>
                 </div>
 
                 <div v-else class="space-y-0 text-sm leading-tight">
@@ -3417,10 +3791,7 @@ function goPage(p) {
                   <div v-if="order.ship_to_company" class="text-text-secondary leading-tight">{{ order.ship_to_company }}</div>
                   <div class="text-text-secondary leading-tight">{{ order.ship_to_address1 }}</div>
                   <div v-if="order.ship_to_address2" class="text-text-secondary leading-tight">{{ order.ship_to_address2 }}</div>
-                  <div class="text-text-secondary leading-tight">
-                    {{ order.ship_to_city }}<span v-if="order.ship_to_state">, {{ order.ship_to_state }}</span>
-                    <span v-if="order.ship_to_postal_code"> {{ order.ship_to_postal_code }}</span>
-                  </div>
+                  <div class="text-text-secondary leading-tight">{{ [order.ship_to_city, order.ship_to_state].filter(Boolean).join(', ') }}{{ order.ship_to_postal_code ? ' ' + order.ship_to_postal_code : '' }}</div>
                   <div v-if="order.ship_to_country && order.ship_to_country !== 'US'"
                     class="text-text-muted leading-tight">{{ order.ship_to_country }}</div>
                 </div>
@@ -3432,30 +3803,42 @@ function goPage(p) {
                 class="border-t border-card-border pt-1">
                 <div v-for="a in order.label_attempts" :key="a.id" class="flex items-center gap-1">
                   <a v-if="a.tracking_url" :href="a.tracking_url" target="_blank" rel="noopener" :title="a.tracking_number"
-                    class="font-mono font-bold text-[15px] hover:underline truncate whitespace-nowrap overflow-hidden"
+                    class="font-mono font-bold text-[13px] hover:underline truncate whitespace-nowrap overflow-hidden min-w-0"
                     :class="a.status === 'voided' ? 'line-through text-text-muted' : ''"
                     :style="a.status === 'voided' ? '' : 'color:#124b9f'">
                     {{ a.tracking_number }}
                   </a>
                   <span v-else :title="a.tracking_number"
-                    class="font-mono font-bold text-[15px] truncate whitespace-nowrap overflow-hidden"
+                    class="font-mono font-bold text-[13px] truncate whitespace-nowrap overflow-hidden min-w-0"
                     :class="a.status === 'voided' ? 'line-through text-text-muted' : 'text-text-primary'">
                     {{ a.tracking_number }}
                   </span>
-                  <span v-if="a.status === 'voided'" class="text-[10px] text-red-500 shrink-0">voided</span>
+                  <button v-if="a.tracking_number" @click="copyTrackingNumber(a.tracking_number, $event)" :title="t('orders.tracking.copyTitle')"
+                    class="shrink-0 text-text-muted hover:text-accent transition">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <rect x="9" y="9" width="12" height="12" rx="1.5" /><path d="M5 15H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1" />
+                    </svg>
+                  </button>
+                  <span v-if="a.status === 'voided'" class="text-[10px] text-red-500 shrink-0">{{ t('orders.tracking.voided') }}</span>
                 </div>
               </div>
               <div v-else-if="(mainTab === 'completed' || mainTab === 'in_production') && order.tracking_number"
-                class="border-t border-card-border pt-1">
+                class="border-t border-card-border pt-1 flex items-center gap-1">
                 <a v-if="order.tracking_url" :href="order.tracking_url" target="_blank" rel="noopener" :title="order.tracking_number"
-                  class="font-mono font-bold text-[15px] hover:underline block truncate whitespace-nowrap overflow-hidden"
+                  class="font-mono font-bold text-[13px] hover:underline truncate whitespace-nowrap overflow-hidden min-w-0"
                   style="color:#124b9f">
                   {{ order.tracking_number }}
                 </a>
                 <div v-else :title="order.tracking_number"
-                  class="font-mono font-bold text-[15px] text-text-primary truncate whitespace-nowrap overflow-hidden">
+                  class="font-mono font-bold text-[13px] text-text-primary truncate whitespace-nowrap overflow-hidden min-w-0">
                   {{ order.tracking_number }}
                 </div>
+                <button @click="copyTrackingNumber(order.tracking_number, $event)" :title="t('orders.tracking.copyTitle')"
+                  class="shrink-0 text-text-muted hover:text-accent transition">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="9" y="9" width="12" height="12" rx="1.5" /><path d="M5 15H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1" />
+                  </svg>
+                </button>
               </div>
 
             </div><!-- /shipping panel -->
@@ -3470,7 +3853,7 @@ function goPage(p) {
     <div v-if="totalPages > 1" class="flex items-center justify-center gap-1 pt-2">
       <button @click="goPage(page - 1)" :disabled="page === 1"
         class="px-3 py-1.5 rounded border border-card-border text-sm disabled:opacity-40 hover:bg-sidebar-bg transition">
-        ‹ Prev
+        {{ t('orders.pagination.prev') }}
       </button>
       <template v-for="p in visiblePages" :key="p">
         <span v-if="p === '…'" class="px-2 text-sm text-text-muted">…</span>
@@ -3484,7 +3867,7 @@ function goPage(p) {
       </template>
       <button @click="goPage(page + 1)" :disabled="page >= totalPages"
         class="px-3 py-1.5 rounded border border-card-border text-sm disabled:opacity-40 hover:bg-sidebar-bg transition">
-        Next ›
+        {{ t('orders.pagination.next') }}
       </button>
     </div>
 
@@ -3496,6 +3879,19 @@ function goPage(p) {
     <div v-if="copyToast.visible" :style="{ left: copyToast.x + 'px', top: (copyToast.y - 40) + 'px' }"
       class="fixed z-[100] -translate-x-1/2 text-[11px] font-semibold text-emerald-600 bg-white px-2 py-1 rounded shadow-lg border border-emerald-200 whitespace-nowrap pointer-events-none">
       {{ copyToast.text }}
+    </div>
+  </Teleport>
+
+  <!-- Auto-Trim-off "has surrounding space" warning(s) — viewport-fixed (not
+       nested in the horizontally-scrolling design strip, which clips
+       anything extending much past its own bounds), positioned from the
+       uploaded card's own on-screen rect. -->
+  <Teleport to="body">
+    <div v-for="w in designWarnings" :key="w.key"
+      :style="{ top: w.top + 'px', left: w.left + 'px' }"
+      class="fixed z-[100] w-60 text-xs font-medium bg-amber-50 border border-amber-200 text-amber-800 rounded-lg shadow-lg px-3 py-2 pointer-events-none"
+      :class="w.placement === 'left' ? '-translate-x-full -translate-y-full' : '-translate-y-full'">
+      {{ w.message }}
     </div>
   </Teleport>
 
@@ -3511,13 +3907,13 @@ function goPage(p) {
         <!-- Header -->
         <div class="flex items-start justify-between px-5 py-4 border-b border-card-border shrink-0">
           <div class="min-w-0 flex-1 pr-4">
-            <h3 class="font-bold">Match Item</h3>
+            <h3 class="font-bold">{{ t('orders.matchModal.title') }}</h3>
             <div class="text-xs text-text-secondary mt-0.5 leading-snug line-clamp-2">
               {{ matchingItem?.raw_product_name }}
             </div>
             <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1">
               <span v-if="matchingItem?.marketplace_sku" class="text-xs font-mono text-text-muted">
-                SKU: {{ matchingItem.marketplace_sku }}
+                {{ t('orders.item.sku') }} {{ matchingItem.marketplace_sku }}
               </span>
               <template v-for="[k, v] in formatOptions(matchingItem?.raw_options || {}).filter(([k]) => k.toLowerCase() !== 'personalization')" :key="k">
                 <span class="text-xs text-text-secondary">
@@ -3525,7 +3921,7 @@ function goPage(p) {
                 </span>
               </template>
               <span v-if="matchingItem?.personalization" class="text-xs text-text-secondary">
-                Personalization: <strong :title="matchingItem.personalization" class="text-text-primary cursor-help">{{ matchingItem.personalization }}</strong>
+                {{ t('orders.item.personalization') }} <strong :title="matchingItem.personalization" class="text-text-primary cursor-help">{{ matchingItem.personalization }}</strong>
               </span>
             </div>
           </div>
@@ -3536,9 +3932,9 @@ function goPage(p) {
         <!-- Search -->
         <div class="px-4 py-3 border-b border-card-border shrink-0 flex gap-2">
           <input v-model="matchSearch" @keyup.enter="loadMatchProducts"
-            placeholder="Search catalog by product name or SKU…"
+            :placeholder="t('orders.matchModal.searchPlaceholder')"
             class="flex-1 rounded-lg border border-card-border px-3 py-2 text-sm" />
-          <button @click="loadMatchProducts" class="btn-secondary text-sm px-4">Search</button>
+          <button @click="loadMatchProducts" class="btn-secondary text-sm px-4">{{ t('orders.matchModal.search') }}</button>
         </div>
 
         <!-- Body: products | variants -->
@@ -3546,8 +3942,8 @@ function goPage(p) {
 
           <!-- Products -->
           <div class="w-1/2 border-r border-card-border overflow-y-auto">
-            <div v-if="matchProductLoad" class="p-4 text-center text-sm text-text-secondary">Loading…</div>
-            <div v-else-if="!matchProducts.length" class="p-4 text-center text-sm text-text-muted">No products found</div>
+            <div v-if="matchProductLoad" class="p-4 text-center text-sm text-text-secondary">{{ t('orders.matchModal.loading') }}</div>
+            <div v-else-if="!matchProducts.length" class="p-4 text-center text-sm text-text-muted">{{ t('orders.matchModal.noProductsFound') }}</div>
             <button v-else v-for="p in matchProducts" :key="p.id"
               @click="selectProduct(p)"
               class="w-full flex items-stretch gap-3 text-left pr-4 border-b border-card-border text-sm transition hover:bg-sidebar-bg"
@@ -3559,16 +3955,16 @@ function goPage(p) {
               <div class="min-w-0 py-3">
                 <div class="font-semibold leading-tight">{{ p.name }}</div>
                 <div class="text-xs text-text-secondary font-mono mt-0.5">{{ p.sku }}</div>
-                <div class="text-xs text-text-muted mt-0.5">{{ p.size_count }} sizes · {{ p.color_count }} colors</div>
+                <div class="text-xs text-text-muted mt-0.5">{{ t('orders.matchModal.sizesAndColors', { sizes: p.size_count, colors: p.color_count }) }}</div>
               </div>
             </button>
           </div>
 
           <!-- Variants -->
           <div class="flex-1 overflow-y-auto">
-            <div v-if="!matchSelectedProd" class="p-6 text-center text-sm text-text-muted">← Select a product</div>
-            <div v-else-if="matchVariantLoad" class="p-6 text-center text-sm text-text-secondary">Loading variants…</div>
-            <div v-else-if="!sortedVariants.length" class="p-6 text-center text-sm text-text-muted">No variants</div>
+            <div v-if="!matchSelectedProd" class="p-6 text-center text-sm text-text-muted">{{ t('orders.matchModal.selectProductPrompt') }}</div>
+            <div v-else-if="matchVariantLoad" class="p-6 text-center text-sm text-text-secondary">{{ t('orders.matchModal.loadingVariants') }}</div>
+            <div v-else-if="!sortedVariants.length" class="p-6 text-center text-sm text-text-muted">{{ t('orders.matchModal.noVariants') }}</div>
             <template v-else>
               <div class="px-4 py-2 text-xs font-semibold text-text-secondary border-b border-card-border bg-sidebar-bg/50 sticky top-0">
                 {{ matchSelectedProd.name }}
@@ -3583,7 +3979,7 @@ function goPage(p) {
                 </span>
                 <span v-else class="shrink-0 min-w-[36px] text-center text-xs text-text-muted">—</span>
                 <span class="flex-1 text-sm">{{ v.color || '—' }}</span>
-                <span :title="v.is_dark ? 'Dark garment' : 'Light garment'"
+                <span :title="v.is_dark ? t('orders.matchModal.darkGarmentTitle') : t('orders.matchModal.lightGarmentTitle')"
                   class="w-3.5 h-3.5 rounded-full border shrink-0"
                   :class="v.is_dark ? 'bg-gray-900 border-gray-600' : 'bg-white border-gray-400'"></span>
                 <span class="text-xs text-text-secondary font-medium shrink-0">
@@ -3599,11 +3995,11 @@ function goPage(p) {
         <!-- Footer -->
         <div class="px-5 py-4 border-t border-card-border shrink-0 flex items-center justify-end gap-3">
           <div class="flex gap-2 shrink-0">
-            <button @click="matchModal = false" class="btn-secondary text-sm">Cancel</button>
+            <button @click="matchModal = false" class="btn-secondary text-sm">{{ t('common.cancel') }}</button>
             <button @click="saveMatch"
               :disabled="!matchSelectedVar || matchSaving"
               class="btn-primary text-sm disabled:opacity-50">
-              {{ matchSaving ? 'Saving…' : 'Confirm Match' }}
+              {{ matchSaving ? t('orders.matchModal.saving') : t('orders.matchModal.confirmMatch') }}
             </button>
           </div>
         </div>
@@ -3618,12 +4014,12 @@ function goPage(p) {
               <path d="M12 9v4m0 4h.01M10.29 3.86l-8.18 14.18A1 1 0 003 19.6h18a1 1 0 00.89-1.56L13.71 3.86a1 1 0 00-1.73 0z" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
             <p class="text-sm font-semibold text-text-primary">
-              This change only affects this order
+              {{ t('orders.quickEditNotice.title') }}
             </p>
             <p class="text-sm text-text-secondary">
-              It won't change matching for future orders — the saved rule stays as it is.
+              {{ t('orders.quickEditNotice.message') }}
             </p>
-            <button @click="showQuickEditNotice = false" class="btn-primary text-sm w-full">Got It</button>
+            <button @click="showQuickEditNotice = false" class="btn-primary text-sm w-full">{{ t('orders.quickEditNotice.gotIt') }}</button>
           </div>
         </div>
 
@@ -3634,13 +4030,10 @@ function goPage(p) {
           class="absolute inset-0 z-10 flex items-center justify-center bg-black/10 rounded-2xl">
           <div class="bg-white rounded-xl shadow-2xl border border-card-border max-w-sm w-full mx-6 p-5 space-y-3">
             <p class="text-sm font-semibold text-text-primary">
-              Which of these define this product?
+              {{ t('orders.variationSelect.title') }}
             </p>
             <p class="text-xs text-text-secondary">
-              This store doesn't have a saved rule covering these fields yet.
-              Check the ones that are a real size/color/style variation —
-              leave the rest unchecked (order-specific text like a note or
-              custom field).
+              {{ t('orders.variationSelect.message') }}
             </p>
             <div class="space-y-1.5">
               <label v-for="(value, name) in variationSelect.fields" :key="name"
@@ -3650,8 +4043,8 @@ function goPage(p) {
               </label>
             </div>
             <div class="flex gap-2 pt-1">
-              <button @click="skipVariationKeys" class="btn-secondary text-sm flex-1">Not Now</button>
-              <button @click="confirmVariationKeys" class="btn-primary text-sm flex-1">Save</button>
+              <button @click="skipVariationKeys" class="btn-secondary text-sm flex-1">{{ t('orders.variationSelect.notNow') }}</button>
+              <button @click="confirmVariationKeys" class="btn-primary text-sm flex-1">{{ t('common.save') }}</button>
             </div>
           </div>
         </div>
@@ -3669,9 +4062,9 @@ function goPage(p) {
         <!-- Header -->
         <div class="flex items-start justify-between px-5 py-4 border-b border-card-border shrink-0">
           <div class="min-w-0 flex-1 pr-4">
-            <h3 class="font-bold">Add Item</h3>
+            <h3 class="font-bold">{{ t('orders.addItemModal.title') }}</h3>
             <div class="text-xs text-text-secondary mt-0.5">
-              Pick a product from the catalog — its image is used for the new item.
+              {{ t('orders.addItemModal.description') }}
             </div>
           </div>
           <button @click="addItemModal = false"
@@ -3681,9 +4074,9 @@ function goPage(p) {
         <!-- Search -->
         <div class="px-4 py-3 border-b border-card-border shrink-0 flex gap-2">
           <input v-model="addItemSearch" @keyup.enter="loadAddItemProducts"
-            placeholder="Search catalog by product name or SKU…"
+            :placeholder="t('orders.matchModal.searchPlaceholder')"
             class="flex-1 rounded-lg border border-card-border px-3 py-2 text-sm" />
-          <button @click="loadAddItemProducts" class="btn-secondary text-sm px-4">Search</button>
+          <button @click="loadAddItemProducts" class="btn-secondary text-sm px-4">{{ t('orders.matchModal.search') }}</button>
         </div>
 
         <!-- Body: products | variants -->
@@ -3691,8 +4084,8 @@ function goPage(p) {
 
           <!-- Products -->
           <div class="w-1/2 border-r border-card-border overflow-y-auto">
-            <div v-if="addItemProductLoad" class="p-4 text-center text-sm text-text-secondary">Loading…</div>
-            <div v-else-if="!addItemProducts.length" class="p-4 text-center text-sm text-text-muted">No products found</div>
+            <div v-if="addItemProductLoad" class="p-4 text-center text-sm text-text-secondary">{{ t('orders.matchModal.loading') }}</div>
+            <div v-else-if="!addItemProducts.length" class="p-4 text-center text-sm text-text-muted">{{ t('orders.matchModal.noProductsFound') }}</div>
             <button v-else v-for="p in addItemProducts" :key="p.id"
               @click="selectAddItemProduct(p)"
               class="w-full flex items-stretch gap-3 text-left pr-4 border-b border-card-border text-sm transition hover:bg-sidebar-bg"
@@ -3704,16 +4097,16 @@ function goPage(p) {
               <div class="min-w-0 py-3">
                 <div class="font-semibold leading-tight">{{ p.name }}</div>
                 <div class="text-xs text-text-secondary font-mono mt-0.5">{{ p.sku }}</div>
-                <div class="text-xs text-text-muted mt-0.5">{{ p.size_count }} sizes · {{ p.color_count }} colors</div>
+                <div class="text-xs text-text-muted mt-0.5">{{ t('orders.matchModal.sizesAndColors', { sizes: p.size_count, colors: p.color_count }) }}</div>
               </div>
             </button>
           </div>
 
           <!-- Variants -->
           <div class="flex-1 overflow-y-auto">
-            <div v-if="!addItemSelectedProd" class="p-6 text-center text-sm text-text-muted">← Select a product</div>
-            <div v-else-if="addItemVariantLoad" class="p-6 text-center text-sm text-text-secondary">Loading variants…</div>
-            <div v-else-if="!addItemSortedVariants.length" class="p-6 text-center text-sm text-text-muted">No variants</div>
+            <div v-if="!addItemSelectedProd" class="p-6 text-center text-sm text-text-muted">{{ t('orders.matchModal.selectProductPrompt') }}</div>
+            <div v-else-if="addItemVariantLoad" class="p-6 text-center text-sm text-text-secondary">{{ t('orders.matchModal.loadingVariants') }}</div>
+            <div v-else-if="!addItemSortedVariants.length" class="p-6 text-center text-sm text-text-muted">{{ t('orders.matchModal.noVariants') }}</div>
             <template v-else>
               <div class="px-4 py-2 text-xs font-semibold text-text-secondary border-b border-card-border bg-sidebar-bg/50 sticky top-0">
                 {{ addItemSelectedProd.name }}
@@ -3728,7 +4121,7 @@ function goPage(p) {
                 </span>
                 <span v-else class="shrink-0 min-w-[36px] text-center text-xs text-text-muted">—</span>
                 <span class="flex-1 text-sm">{{ v.color || '—' }}</span>
-                <span :title="v.is_dark ? 'Dark garment' : 'Light garment'"
+                <span :title="v.is_dark ? t('orders.matchModal.darkGarmentTitle') : t('orders.matchModal.lightGarmentTitle')"
                   class="w-3.5 h-3.5 rounded-full border shrink-0"
                   :class="v.is_dark ? 'bg-gray-900 border-gray-600' : 'bg-white border-gray-400'"></span>
                 <span class="text-xs text-text-secondary font-medium shrink-0">
@@ -3744,25 +4137,25 @@ function goPage(p) {
         <div class="px-5 py-4 border-t border-card-border shrink-0 space-y-3">
           <div class="flex gap-3">
             <div class="flex-1">
-              <label class="text-xs text-text-secondary block mb-1">Item name (shown on the slip, editable)</label>
+              <label class="text-xs text-text-secondary block mb-1">{{ t('orders.addItemModal.itemNameLabel') }}</label>
               <input v-model="addItemName" class="w-full rounded-lg border border-card-border px-3 py-2 text-sm" />
             </div>
             <div class="w-32">
-              <label class="text-xs text-text-secondary block mb-1">SKU</label>
+              <label class="text-xs text-text-secondary block mb-1">{{ t('orders.addItemModal.skuLabel') }}</label>
               <input v-model="addItemSku" class="w-full rounded-lg border border-card-border px-3 py-2 text-sm font-mono" />
             </div>
             <div class="w-20">
-              <label class="text-xs text-text-secondary block mb-1">Qty</label>
+              <label class="text-xs text-text-secondary block mb-1">{{ t('orders.addItemModal.qtyLabel') }}</label>
               <input type="number" min="1" v-model.number="addItemQty"
                 class="w-full rounded-lg border border-card-border px-3 py-2 text-sm" />
             </div>
           </div>
           <div class="flex justify-end gap-2">
-            <button @click="addItemModal = false" class="btn-secondary text-sm">Cancel</button>
+            <button @click="addItemModal = false" class="btn-secondary text-sm">{{ t('common.cancel') }}</button>
             <button @click="saveAddItem"
               :disabled="!addItemSelectedVar || addItemSaving"
               class="btn-primary text-sm disabled:opacity-50">
-              {{ addItemSaving ? 'Adding…' : 'Add Item' }}
+              {{ addItemSaving ? t('orders.addItemModal.adding') : t('orders.addItemModal.title') }}
             </button>
           </div>
         </div>
@@ -3780,7 +4173,7 @@ function goPage(p) {
         <!-- Header -->
         <div class="flex items-center justify-between px-5 py-4 border-b border-card-border">
           <div>
-            <h3 class="font-bold text-base leading-tight">Edit Address</h3>
+            <h3 class="font-bold text-base leading-tight">{{ t('orders.addressModal.title') }}</h3>
             <p v-if="addressEditMeta.name" class="text-xs text-text-secondary mt-0.5">
               {{ addressEditMeta.name }}
               <span v-if="addressEditMeta.orderNo" class="text-text-muted">({{ addressEditMeta.orderNo }})</span>
@@ -3793,61 +4186,61 @@ function goPage(p) {
         <div class="px-5 py-4 flex gap-3 items-stretch">
           <div class="flex-1 min-w-0 space-y-2">
             <div>
-              <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">Name</label>
+              <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">{{ t('orders.addressModal.nameLabel') }}</label>
               <input v-model="addressDraft.ship_to_name" class="addr-input mt-0.5"
-                :class="addressDraft.ship_to_name ? '' : 'border-red-400'" placeholder="Full name" />
+                :class="addressDraft.ship_to_name ? '' : 'border-red-400'" :placeholder="t('orders.addressModal.namePlaceholder')" />
             </div>
             <div>
-              <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">Company</label>
-              <input v-model="addressDraft.ship_to_company" class="addr-input mt-0.5" placeholder="Optional" />
+              <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">{{ t('orders.addressModal.companyLabel') }}</label>
+              <input v-model="addressDraft.ship_to_company" class="addr-input mt-0.5" :placeholder="t('orders.addressModal.companyPlaceholder')" />
             </div>
             <div>
-              <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">Address 1</label>
+              <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">{{ t('orders.addressModal.address1Label') }}</label>
               <input v-model="addressDraft.ship_to_address1" class="addr-input mt-0.5"
                 :class="addressDraft.ship_to_address1 ? '' : 'border-red-400'" />
             </div>
             <div>
-              <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">Address 2</label>
-              <input v-model="addressDraft.ship_to_address2" class="addr-input mt-0.5" placeholder="Apt, suite, etc." />
+              <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">{{ t('orders.addressModal.address2Label') }}</label>
+              <input v-model="addressDraft.ship_to_address2" class="addr-input mt-0.5" :placeholder="t('orders.addressModal.address2Placeholder')" />
             </div>
             <div>
-              <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">City</label>
+              <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">{{ t('orders.addressModal.cityLabel') }}</label>
               <input v-model="addressDraft.ship_to_city" class="addr-input mt-0.5"
                 :class="addressDraft.ship_to_city ? '' : 'border-red-400'" />
             </div>
             <div class="flex gap-2">
               <div class="w-24">
-                <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">State</label>
+                <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">{{ t('orders.addressModal.stateLabel') }}</label>
                 <input v-model="addressDraft.ship_to_state" class="addr-input mt-0.5"
                   :class="addressDraft.ship_to_state ? '' : 'border-red-400'" placeholder="KY" />
               </div>
               <div class="flex-1">
-                <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">ZIP</label>
+                <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">{{ t('orders.addressModal.zipLabel') }}</label>
                 <input v-model="addressDraft.ship_to_postal_code" class="addr-input mt-0.5"
                   :class="addressDraft.ship_to_postal_code ? '' : 'border-red-400'" />
               </div>
               <div class="w-16">
-                <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">Country</label>
+                <label class="text-[11px] text-text-muted font-semibold uppercase tracking-wide">{{ t('orders.addressModal.countryLabel') }}</label>
                 <input v-model="addressDraft.ship_to_country" class="addr-input mt-0.5" placeholder="US" />
               </div>
             </div>
           </div>
 
           <div class="w-[16rem] shrink-0 bg-sidebar-bg border border-card-border rounded-xl p-3 flex flex-col">
-            <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide mb-1">Speed Up</div>
-            <div class="text-[11px] text-text-muted mb-1.5">Copy &amp; paste the full name + address here to autofill the fields</div>
+            <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide mb-1">{{ t('orders.addressModal.speedUpTitle') }}</div>
+            <div class="text-[11px] text-text-muted mb-1.5">{{ t('orders.addressModal.speedUpDescription') }}</div>
             <textarea v-model="addressPasteText" @paste="onAddressPaste"
-              placeholder="Paste here…"
+              :placeholder="t('orders.addressModal.pastePlaceholder')"
               class="flex-1 w-full rounded-lg border border-dashed border-card-border px-2 py-1.5 text-xs text-text-muted bg-white focus:outline-none focus:border-accent resize-none"></textarea>
           </div>
         </div>
 
         <!-- Footer -->
         <div class="px-5 py-4 border-t border-card-border flex gap-2 justify-end">
-          <button @click="cancelAddressEdit" class="btn-secondary text-sm">Cancel</button>
+          <button @click="cancelAddressEdit" class="btn-secondary text-sm">{{ t('common.cancel') }}</button>
           <button @click="saveAddress()" :disabled="addressSaving"
             class="btn-primary text-sm disabled:opacity-50">
-            {{ addressSaving ? 'Saving…' : 'Save' }}
+            {{ addressSaving ? t('common.saving') : t('common.save') }}
           </button>
         </div>
 
@@ -3864,11 +4257,31 @@ function goPage(p) {
         <!-- Header -->
         <div class="px-5 py-4 border-b border-card-border shrink-0">
           <h3 class="font-bold text-base leading-tight">
-            Send {{ sendConfirmOrders.length > 1 ? `${sendConfirmOrders.length} Orders` : 'Order' }} to Print
+            {{ sendConfirmOrders.length > 1 ? t('orders.sendConfirmModal.titlePlural', { count: sendConfirmOrders.length }) : t('orders.sendConfirmModal.titleSingle') }}
           </h3>
           <p class="text-xs text-text-secondary mt-1">
-            Your balance will be charged immediately. Review before confirming.
+            {{ t('orders.sendConfirmModal.balanceWarning') }}
           </p>
+        </div>
+
+        <!-- Tagged-order warning — a tag marks "deliberately held back"; sending
+             clears it automatically, so make sure that's really intended. -->
+        <div v-if="sendConfirmOrders.some(o => o.tag)"
+          class="mx-5 mt-4 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2.5 text-xs text-amber-900 space-y-1.5 shrink-0">
+          <div class="font-semibold">
+            ⚠ {{ sendConfirmOrders.filter(o => o.tag).length === 1 ? t('orders.sendConfirmModal.taggedWarningSingle') : t('orders.sendConfirmModal.taggedWarningPlural') }}
+          </div>
+          <div>
+            {{ t('orders.sendConfirmModal.taggedExplain') }}
+          </div>
+          <div class="flex flex-wrap gap-1.5 pt-0.5">
+            <span v-for="order in sendConfirmOrders.filter(o => o.tag)" :key="order.id"
+              class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-text-primary"
+              :style="{ backgroundColor: order.tag.color + '22', borderColor: order.tag.color }">
+              <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: order.tag.color }"></span>
+              {{ order.external_order_number }} — {{ order.tag.name }}
+            </span>
+          </div>
         </div>
 
         <!-- Order / item breakdown -->
@@ -3891,30 +4304,30 @@ function goPage(p) {
         <!-- Cost breakdown -->
         <div class="px-5 py-3 border-t border-card-border bg-sidebar-bg space-y-1 shrink-0">
           <div class="flex items-center justify-between text-xs text-text-secondary">
-            <span>Item cost</span>
+            <span>{{ t('orders.sendConfirmModal.itemCost') }}</span>
             <span class="tabular-nums">${{ sendConfirmOrders.reduce((s, o) => s + Number(o.item_cost || 0), 0).toFixed(2) }}</span>
           </div>
           <div class="flex items-center justify-between text-xs text-text-secondary">
-            <span>Shipping</span>
+            <span>{{ t('orders.sendConfirmModal.shipping') }}</span>
             <span class="tabular-nums">${{ sendConfirmOrders.reduce((s, o) => s + Number(o.shipping_cost || 0), 0).toFixed(2) }}</span>
           </div>
           <div v-if="sendConfirmOrders.some(o => Number(o.extra_print_area_fee) > 0)"
             class="flex items-center justify-between text-xs text-text-secondary">
-            <span>Extra print area</span>
+            <span>{{ t('orders.sendConfirmModal.extraPrintArea') }}</span>
             <span class="tabular-nums">${{ sendConfirmOrders.reduce((s, o) => s + Number(o.extra_print_area_fee || 0), 0).toFixed(2) }}</span>
           </div>
           <div class="flex items-center justify-between font-bold text-sm pt-1.5 border-t border-card-border">
-            <span>Total</span>
+            <span>{{ t('orders.sendConfirmModal.total') }}</span>
             <span class="text-blue-600 tabular-nums">${{ sendConfirmTotal.toFixed(2) }}</span>
           </div>
         </div>
 
         <!-- Footer -->
         <div class="px-5 py-4 border-t border-card-border flex gap-2 justify-end shrink-0">
-          <button @click="closeSendConfirm" :disabled="sendConfirmLoading" class="btn-secondary text-sm">Cancel</button>
+          <button @click="closeSendConfirm" :disabled="sendConfirmLoading" class="btn-secondary text-sm">{{ t('common.cancel') }}</button>
           <button @click="confirmSendToPrint" :disabled="sendConfirmLoading"
             class="btn-primary text-sm disabled:opacity-50">
-            {{ sendConfirmLoading ? 'Sending…' : 'Confirm & Send to Print' }}
+            {{ sendConfirmLoading ? t('orders.sendConfirmModal.sending') : t('orders.sendConfirmModal.confirmSend') }}
           </button>
         </div>
 
@@ -3927,31 +4340,31 @@ function goPage(p) {
     <div v-if="manageTagsModal" class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4">
         <div class="flex items-center justify-between">
-          <h3 class="font-semibold text-lg">Manage Tags</h3>
+          <h3 class="font-semibold text-lg">{{ t('orders.tagsModal.title') }}</h3>
           <button @click="manageTagsModal = false" class="text-text-muted hover:text-text-primary text-xl leading-none">✕</button>
         </div>
 
         <div v-if="tagError" class="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">{{ tagError }}</div>
 
         <div class="space-y-1.5 max-h-56 overflow-y-auto">
-          <div v-for="t in availableTags" :key="t.id"
+          <div v-for="tag in availableTags" :key="tag.id"
             class="flex items-center gap-2 px-2 py-1.5 rounded-lg border border-card-border">
-            <span class="w-3 h-3 rounded-full shrink-0" :style="{ backgroundColor: t.color }"></span>
-            <span class="flex-1 min-w-0 text-sm truncate">{{ t.name }}</span>
-            <button @click="removeTag(t)" class="text-xs text-red-600 hover:underline shrink-0">Delete</button>
+            <span class="w-3 h-3 rounded-full shrink-0" :style="{ backgroundColor: tag.color }"></span>
+            <span class="flex-1 min-w-0 text-sm truncate">{{ tag.name }}</span>
+            <button @click="removeTag(tag)" class="text-xs text-red-600 hover:underline shrink-0">{{ t('common.delete') }}</button>
           </div>
-          <div v-if="!availableTags.length" class="text-sm text-text-muted text-center py-3">No tags yet.</div>
+          <div v-if="!availableTags.length" class="text-sm text-text-muted text-center py-3">{{ t('orders.tagsModal.noTagsYet') }}</div>
         </div>
 
         <div class="border-t border-card-border pt-4 space-y-2">
-          <label class="text-xs text-text-secondary block mb-1">New tag</label>
+          <label class="text-xs text-text-secondary block mb-1">{{ t('orders.tagsModal.newTagLabel') }}</label>
           <div class="flex gap-2">
             <input v-model="newTagColor" type="color" class="w-10 h-10 rounded-lg border border-card-border shrink-0 cursor-pointer p-0.5" />
-            <input v-model="newTagName" @keyup.enter="createTag" placeholder="e.g. Waiting on customer"
+            <input v-model="newTagName" @keyup.enter="createTag" :placeholder="t('orders.tagsModal.newTagPlaceholder')"
               class="flex-1 min-w-0 rounded-lg border border-card-border px-3 py-2 text-sm" />
             <button @click="createTag" :disabled="tagSaving || !newTagName.trim()"
               class="btn-primary text-sm px-3 shrink-0 disabled:opacity-50">
-              {{ tagSaving ? '…' : 'Add' }}
+              {{ tagSaving ? '…' : t('common.add') }}
             </button>
           </div>
         </div>
@@ -3964,7 +4377,7 @@ function goPage(p) {
     <div v-if="originTooltipItem && formatOptions(originTooltipItem.raw_options).length"
       class="fixed pointer-events-none whitespace-nowrap text-xs bg-gray-900 text-white px-2.5 py-1.5 rounded shadow-lg z-50 space-y-0.5"
       :style="originTooltipStyle">
-      <div class="text-[10px] uppercase tracking-wide text-gray-400 font-semibold mb-0.5">Original listing</div>
+      <div class="text-[10px] uppercase tracking-wide text-gray-400 font-semibold mb-0.5">{{ t('orders.originTooltip.originalListing') }}</div>
       <div v-for="[k, v] in formatOptions(originTooltipItem.raw_options).filter(([k]) => k.toLowerCase() !== 'personalization')" :key="k">
         {{ k }}: <strong>{{ v }}</strong>
       </div>
@@ -3982,51 +4395,51 @@ function goPage(p) {
         <button v-if="NEW_ORDER_STATUSES.includes(actionsMenuOrder.status) && !actionsMenuOrder.buyer_note && !actionsMenuOrder.internal_note"
           @click="addNote(actionsMenuOrder); actionsMenuOrder = null"
           class="w-full flex items-center gap-2 px-3 py-2 text-base text-left hover:bg-sidebar-bg transition">
-          Add Note
+          {{ t('orders.actionsMenu.addNote') }}
         </button>
         <button v-if="NEW_ORDER_STATUSES.includes(actionsMenuOrder.status) && !actionsMenuOrder.is_gift"
           @click="toggleGift(actionsMenuOrder); actionsMenuOrder = null"
           class="w-full flex items-center gap-2 px-3 py-2 text-base text-left hover:bg-sidebar-bg transition">
-          Mark as Gift
+          {{ t('orders.actionsMenu.markAsGift') }}
         </button>
         <button v-else-if="NEW_ORDER_STATUSES.includes(actionsMenuOrder.status)"
           @click="toggleGift(actionsMenuOrder); actionsMenuOrder = null"
           class="w-full flex items-center gap-2 px-3 py-2 text-base text-left text-text-secondary hover:bg-sidebar-bg transition">
-          Remove Gift Mark
+          {{ t('orders.actionsMenu.removeGiftMark') }}
         </button>
         <button v-if="NEW_ORDER_STATUSES.includes(actionsMenuOrder.status) && !actionsMenuOrder.tag" @click.stop="toggleTagSubmenu($event)"
           class="w-full flex items-center justify-between px-3 py-2 text-base text-left transition"
           :class="tagSubmenuOpen ? 'bg-sidebar-bg' : 'hover:bg-sidebar-bg'">
-          <span>Add Tag</span>
+          <span>{{ t('orders.actionsMenu.addTag') }}</span>
           <span class="text-text-muted text-sm">▸</span>
         </button>
         <button v-if="actionsMenuOrder.status === 'ready'"
           @click="openSendConfirm(actionsMenuOrder); actionsMenuOrder = null"
           class="w-full flex items-center gap-2 px-3 py-2 text-base text-left hover:bg-sidebar-bg transition disabled:opacity-50">
-          Send to Print
+          {{ t('orders.actionsMenu.sendToPrint') }}
         </button>
         <button v-if="actionsMenuOrder.status === 'sent_to_print'"
           @click="recallOrder(actionsMenuOrder); actionsMenuOrder = null"
           :disabled="recallLoadingId === actionsMenuOrder.id"
           class="w-full flex items-center gap-2 px-3 py-2 text-base text-left hover:bg-sidebar-bg transition disabled:opacity-50">
-          Move back to New Orders
+          {{ t('orders.actionsMenu.moveBackToNewOrders') }}
         </button>
         <button v-if="RESHIPPABLE_STATUSES.includes(actionsMenuOrder.status) &&
             (!actionsMenuOrder.reship_info || actionsMenuOrder.reship_info.can_reship_again)"
           @click="openReshipModal(actionsMenuOrder); actionsMenuOrder = null"
           class="w-full flex items-center gap-2 px-3 py-2 text-base text-left hover:bg-sidebar-bg transition">
-          Reship / Refund Request
+          {{ t('orders.actionsMenu.reshipRefundRequest') }}
         </button>
         <button v-if="NEW_ORDER_STATUSES.includes(actionsMenuOrder.status) && actionsMenuOrder.label_source !== 'uploaded' && !actionsMenuOrder.tracking_number"
           @click="triggerLabelUpload(actionsMenuOrder); actionsMenuOrder = null"
           class="w-full flex items-center gap-2 px-3 py-2 text-base text-left hover:bg-sidebar-bg transition">
-          Upload Shipping Label
+          {{ t('orders.actionsMenu.uploadShippingLabel') }}
         </button>
         <button v-if="NEW_ORDER_STATUSES.includes(actionsMenuOrder.status)"
           @click="hideOrder(actionsMenuOrder); actionsMenuOrder = null"
           :disabled="hideLoadingId === actionsMenuOrder.id"
           class="w-full flex items-center gap-2 px-3 py-2 text-base text-left text-red-600 hover:bg-red-50 transition disabled:opacity-50">
-          Remove
+          {{ t('orders.actionsMenu.remove') }}
         </button>
       </div>
     </div>
@@ -4045,19 +4458,19 @@ function goPage(p) {
       <div class="fixed inset-0 z-40" @click="tagSubmenuOpen = false"></div>
       <div class="fixed z-50 bg-white rounded-xl shadow-2xl border border-card-border overflow-hidden py-1"
         :style="tagSubmenuStyle">
-        <button v-for="t in availableTags" :key="t.id"
-          @click="setOrderTag(actionsMenuOrder, t.id); tagSubmenuOpen = false; actionsMenuOrder = null"
+        <button v-for="tag in availableTags" :key="tag.id"
+          @click="setOrderTag(actionsMenuOrder, tag.id); tagSubmenuOpen = false; actionsMenuOrder = null"
           class="w-full flex items-center gap-2 text-left px-3 py-2 text-base hover:bg-sidebar-bg transition">
-          <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: t.color }"></span>
-          {{ t.name }}
+          <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: tag.color }"></span>
+          {{ tag.name }}
         </button>
         <div v-if="!availableTags.length" class="px-3 py-2 text-sm text-text-muted">
-          No tags yet{{ auth.isTeamMember ? '' : ' — create one' }}
+          {{ t('orders.tagSubmenu.noTagsYet') }}{{ auth.isTeamMember ? '' : t('orders.tagSubmenu.createOneSuffix') }}
         </div>
         <button v-if="!auth.isTeamMember"
           @click="tagSubmenuOpen = false; actionsMenuOrder = null; openManageTags()"
           class="w-full text-left px-3 py-2 text-base text-accent font-medium border-t border-card-border hover:bg-sidebar-bg transition">
-          + Manage Tags
+          {{ t('orders.tagSubmenu.manageTags') }}
         </button>
       </div>
     </div>
@@ -4071,16 +4484,16 @@ function goPage(p) {
         :style="tagMenuStyle">
         <button @click="setOrderTag(tagMenuOrder, null)"
           class="w-full text-left px-3 py-2 text-sm text-text-secondary hover:bg-sidebar-bg">
-          No tag
+          {{ t('orders.tagChangeMenu.noTag') }}
         </button>
-        <button v-for="t in availableTags" :key="t.id" @click="setOrderTag(tagMenuOrder, t.id)"
+        <button v-for="tag in availableTags" :key="tag.id" @click="setOrderTag(tagMenuOrder, tag.id)"
           class="w-full flex items-center gap-2 text-left px-3 py-2 text-sm text-text-primary hover:bg-sidebar-bg">
-          <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: t.color }"></span>
-          {{ t.name }}
+          <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: tag.color }"></span>
+          {{ tag.name }}
         </button>
         <button v-if="!auth.isTeamMember" @click="tagMenuOrder = null; openManageTags()"
           class="w-full text-left px-3 py-2 text-sm text-accent font-medium border-t border-card-border hover:bg-sidebar-bg">
-          + Manage Tags
+          {{ t('orders.tagChangeMenu.manageTags') }}
         </button>
       </div>
     </div>
@@ -4095,11 +4508,11 @@ function goPage(p) {
         :style="ratesModalStyle">
         <div class="px-3 py-2.5 space-y-1.5 max-h-72 overflow-y-auto">
           <div v-if="orderRateState(ratesModalOrder.id).loading"
-            class="text-center text-text-muted text-sm py-4">Fetching rates…</div>
+            class="text-center text-text-muted text-sm py-4">{{ t('orders.ratesPanel.fetchingRates') }}</div>
           <div v-else-if="orderRateState(ratesModalOrder.id).error"
             class="text-red-500 text-sm text-center py-3">
             {{ orderRateState(ratesModalOrder.id).error }}
-            <button @click="fetchRates(ratesModalOrder)" class="block mx-auto mt-1 text-xs text-accent hover:underline">Try again</button>
+            <button @click="fetchRates(ratesModalOrder)" class="block mx-auto mt-1 text-xs text-accent hover:underline">{{ t('orders.ratesPanel.tryAgain') }}</button>
           </div>
           <template v-else-if="orderRateState(ratesModalOrder.id).rates.length">
             <button
@@ -4117,7 +4530,7 @@ function goPage(p) {
                 <div class="min-w-0">
                   <div class="font-semibold text-text-primary text-xs leading-snug">
                     {{ rate.service_name }}
-                    <span v-if="rate.is_default" class="text-[10px] text-emerald-600 font-semibold ml-1">Default</span>
+                    <span v-if="rate.is_default" class="text-[10px] text-emerald-600 font-semibold ml-1">{{ t('orders.ratesPanel.default') }}</span>
                   </div>
                   <div class="text-[10px] text-text-muted">{{ carrierMeta(rate.carrier_code)?.name || rate.carrier_code?.toUpperCase() }}</div>
                 </div>
@@ -4128,14 +4541,14 @@ function goPage(p) {
                   ${{ rate.displayed_rate.toFixed(2) }}
                 </div>
                 <div v-if="ratesModalOrder.selected_service_code === rate.service_code"
-                  class="text-[10px] text-emerald-600 font-semibold">Selected</div>
+                  class="text-[10px] text-emerald-600 font-semibold">{{ t('orders.ratesPanel.selected') }}</div>
               </div>
             </button>
           </template>
           <button @click="fetchRates(ratesModalOrder)"
             :disabled="orderRateState(ratesModalOrder.id).loading"
             class="w-full text-[11px] text-text-muted hover:text-text-primary text-center py-1 disabled:opacity-50">
-            ↻ Refresh rates
+            {{ t('orders.ratesPanel.refresh') }}
           </button>
         </div>
       </div>
@@ -4173,7 +4586,7 @@ function goPage(p) {
                 </div>
               </div>
               <span class="text-xs font-semibold text-text-primary text-center leading-tight">{{ area.name }}</span>
-              <span v-if="isPrintAreaFull(activeItemForPicker, area.name)" class="text-[10px] text-text-muted leading-none">taken</span>
+              <span v-if="isPrintAreaFull(activeItemForPicker, area.name)" class="text-[10px] text-text-muted leading-none">{{ t('orders.design.taken') }}</span>
             </button>
           </div>
           <!-- Text list fallback (no icons uploaded yet) -->
@@ -4187,12 +4600,12 @@ function goPage(p) {
                 isPrintAreaFull(activeItemForPicker, area.name) ? 'opacity-40 cursor-not-allowed' : '',
               ]">
               {{ area.name }}
-              <span v-if="isPrintAreaFull(activeItemForPicker, area.name)" class="ml-1 text-xs text-text-muted font-normal">(taken)</span>
+              <span v-if="isPrintAreaFull(activeItemForPicker, area.name)" class="ml-1 text-xs text-text-muted font-normal">{{ t('orders.design.takenParenthetical') }}</span>
             </button>
           </template>
         </template>
         <input v-else v-model="activeDraftForPicker.print_area_name"
-          placeholder="Print area (e.g. Front)"
+          :placeholder="t('orders.design.printAreaPlaceholder')"
           class="w-full text-sm font-semibold px-2 py-1.5 focus:outline-none focus:border-accent" />
       </div>
 
@@ -4233,7 +4646,7 @@ function goPage(p) {
         <input v-else-if="activeDraftForPicker.color_scope === 'specific'"
           :value="activeDraftForPicker.specific_colors[0] || ''"
           @input="e => activeDraftForPicker.specific_colors = e.target.value ? [e.target.value] : []"
-          placeholder="Color name"
+          :placeholder="t('orders.design.colorNamePlaceholder')"
           class="w-full text-sm border-t border-card-border px-2 py-1.5 focus:outline-none focus:border-accent" />
       </div>
     </div>
@@ -4248,15 +4661,15 @@ function goPage(p) {
         :style="selectMenuStyle">
         <button @click="selectedIds = new Set(orders.map(o => o.id)); selectMenuOpen = false"
           class="w-full flex items-center px-3 py-2 text-sm text-left hover:bg-sidebar-bg transition">
-          Select all on this page ({{ orders.length }})
+          {{ t('orders.selectMenu.selectAllOnPage', { count: orders.length }) }}
         </button>
         <button @click="selectAllAcrossPages(); selectMenuOpen = false"
           class="w-full flex items-center px-3 py-2 text-sm text-left hover:bg-sidebar-bg transition">
-          Select all pages ({{ totalCount }})
+          {{ t('orders.selectMenu.selectAllPages', { count: totalCount }) }}
         </button>
         <button @click="deselectAll(); selectMenuOpen = false"
           class="w-full flex items-center px-3 py-2 text-sm text-left hover:bg-sidebar-bg transition">
-          Deselect all
+          {{ t('orders.selectMenu.deselectAll') }}
         </button>
       </div>
     </div>
@@ -4272,12 +4685,12 @@ function goPage(p) {
         <button @click="bulkRemoveFromPlatform(); moreActionsOpen = false"
           :disabled="!selectedIds.size || bulkSending"
           class="w-full flex items-center gap-2 px-3 py-2 text-sm text-left text-red-600 hover:bg-red-50 transition disabled:opacity-40 disabled:cursor-not-allowed">
-          ✕ Remove
+          {{ t('orders.moreActionsMenu.remove') }}
         </button>
         <button @click="openBulkSendConfirm(); moreActionsOpen = false"
           :disabled="!allSelectedReady || bulkSending"
           class="w-full flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-sidebar-bg transition disabled:opacity-40 disabled:cursor-not-allowed">
-          Send to Print
+          {{ t('orders.moreActionsMenu.sendToPrint') }}
         </button>
       </div>
     </div>
@@ -4324,12 +4737,12 @@ function goPage(p) {
       <div class="fixed inset-0 z-40" @click="closeResizePopup"></div>
       <div class="fixed z-50 bg-white rounded-xl shadow-2xl border border-card-border p-3 space-y-2"
         :style="resizeStyle">
-        <div class="text-sm font-semibold text-text-primary">Print Size — {{ resizePopup.design.print_area_name }}</div>
+        <div class="text-sm font-semibold text-text-primary">{{ t('orders.resizePopup.title', { area: resizePopup.design.print_area_name }) }}</div>
 
-        <div v-if="resizePopup.loading" class="text-xs text-text-muted py-2">Loading…</div>
+        <div v-if="resizePopup.loading" class="text-xs text-text-muted py-2">{{ t('orders.matchModal.loading') }}</div>
         <div v-else-if="resizePopup.error" class="text-xs text-red-600 py-1">{{ resizeError }}</div>
         <template v-else>
-          <div class="text-xs text-text-muted">Catalog size: {{ resizePopup.catalog_size_in }}"</div>
+          <div class="text-xs text-text-muted">{{ t('orders.resizePopup.catalogSize', { size: resizePopup.catalog_size_in }) }}</div>
 
           <div class="flex items-center justify-center gap-2">
             <button type="button" @click="stepResize(-1)" :disabled="resizeDraft <= resizePopup.min_size_in"
@@ -4342,22 +4755,22 @@ function goPage(p) {
               class="w-7 h-7 rounded-full border border-card-border text-text-secondary font-bold hover:bg-sidebar-bg disabled:opacity-40 transition">+</button>
           </div>
           <div class="text-[11px] text-text-muted text-center">
-            Range: {{ resizePopup.min_size_in }}" – {{ resizePopup.max_size_in }}"
+            {{ t('orders.resizePopup.range', { min: resizePopup.min_size_in, max: resizePopup.max_size_in }) }}
           </div>
 
           <label class="flex items-start gap-1.5 text-xs text-text-secondary pt-1 cursor-pointer">
             <input type="checkbox" v-model="resizeAlwaysApply" @change="onToggleResizeAlwaysApply"
               class="mt-0.5 accent-accent" />
-            <span>Always use this size for this design (future orders too)</span>
+            <span>{{ t('orders.resizePopup.alwaysApply') }}</span>
           </label>
 
           <div v-if="resizeError" class="text-xs text-red-600">{{ resizeError }}</div>
 
           <div class="flex gap-2 pt-1">
-            <button @click="closeResizePopup" class="btn-secondary flex-1 text-xs py-1.5">Cancel</button>
+            <button @click="closeResizePopup" class="btn-secondary flex-1 text-xs py-1.5">{{ t('common.cancel') }}</button>
             <button @click="saveResize" :disabled="resizeSaving"
               class="btn-primary flex-1 text-xs py-1.5 disabled:opacity-50">
-              {{ resizeSaving ? 'Saving…' : 'Save' }}
+              {{ resizeSaving ? t('common.saving') : t('common.save') }}
             </button>
           </div>
         </template>
@@ -4376,4 +4789,128 @@ function goPage(p) {
   </Teleport>
 
   <ReshipRequestModal :order="reshipModalOrder" @close="reshipModalOrder = null" @created="loadOrders()" />
+
+  <!-- Canva auto-generate -->
+  <Teleport to="body">
+    <div v-if="canvaModal" class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+      <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h3 class="font-semibold text-lg">{{ t('orders.canva.modalTitle') }}</h3>
+          <button @click="closeCanvaModal" class="text-text-muted hover:text-text-primary text-xl leading-none">✕</button>
+        </div>
+
+        <!-- Loading -->
+        <div v-if="canvaStep === 'loading'" class="py-8 text-center text-sm text-text-secondary">
+          {{ t('orders.canva.generating') }}
+        </div>
+
+        <!-- Ambiguous personalization — manual review -->
+        <template v-else-if="canvaStep === 'review'">
+          <p class="text-sm text-text-secondary">{{ t('orders.canva.reviewHint') }}</p>
+          <textarea v-model="canvaReviewText" rows="6"
+            class="w-full rounded-lg border border-card-border px-3 py-2 text-sm font-mono"></textarea>
+          <div class="flex gap-3">
+            <button @click="closeCanvaModal" class="btn-secondary flex-1 text-sm">{{ t('common.cancel') }}</button>
+            <button @click="submitCanvaReview" :disabled="canvaBusy" class="btn-primary flex-1 text-sm disabled:opacity-50">
+              {{ canvaBusy ? t('orders.canva.generating') : t('orders.canva.generateButton') }}
+            </button>
+          </div>
+        </template>
+
+        <!-- Preview -->
+        <template v-else-if="canvaStep === 'preview'">
+          <div class="rounded-lg border border-card-border p-2 flex justify-center" :style="CHECKER_BG">
+            <img :src="`data:image/png;base64,${canvaPreviewPng}`" class="max-h-[50vh] max-w-full w-auto object-contain" />
+          </div>
+          <p class="text-xs text-text-muted">{{ canvaParsed?.names?.join(', ') }} — {{ canvaParsed?.ink_color }}</p>
+          <div class="flex gap-3">
+            <a :href="canvaEditUrl" target="_blank" rel="noopener" class="btn-secondary flex-1 text-sm text-center">
+              {{ t('orders.canva.editInCanvaButton') }}
+            </a>
+            <button @click="confirmUseCanvaDesign" :disabled="canvaBusy" class="btn-primary flex-1 text-sm disabled:opacity-50">
+              {{ canvaBusy ? t('common.saving') : t('orders.canva.useButton') }}
+            </button>
+          </div>
+        </template>
+
+        <!-- Error -->
+        <template v-else-if="canvaStep === 'error'">
+          <div class="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">{{ canvaErrorMsg }}</div>
+          <button @click="closeCanvaModal" class="btn-secondary w-full text-sm">{{ t('common.cancel') }}</button>
+        </template>
+      </div>
+    </div>
+  </Teleport>
+
+  <!-- Custom design generator (native) -->
+  <Teleport to="body">
+    <div v-if="cdModal" class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+      <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h3 class="font-semibold text-lg">{{ t('orders.customDesign.modalTitle') }}</h3>
+          <button @click="closeCdModal" class="text-text-muted hover:text-text-primary text-xl leading-none">✕</button>
+        </div>
+
+        <!-- Loading -->
+        <div v-if="cdStep === 'loading'" class="py-8 text-center text-sm text-text-secondary">
+          {{ t('orders.customDesign.generating') }}
+        </div>
+
+        <!-- Ambiguous personalization — manual review -->
+        <template v-else-if="cdStep === 'review'">
+          <p class="text-sm text-text-secondary">{{ t('orders.customDesign.reviewHint') }}</p>
+          <textarea v-model="cdReviewText" rows="6"
+            class="w-full rounded-lg border border-card-border px-3 py-2 text-sm font-mono"></textarea>
+          <div class="flex gap-3">
+            <button @click="closeCdModal" class="btn-secondary flex-1 text-sm">{{ t('common.cancel') }}</button>
+            <button @click="submitCdReview" :disabled="cdBusy" class="btn-primary flex-1 text-sm disabled:opacity-50">
+              {{ cdBusy ? t('orders.customDesign.generating') : t('orders.customDesign.generateButton') }}
+            </button>
+          </div>
+        </template>
+
+        <!-- Preview -->
+        <template v-else-if="cdStep === 'preview'">
+          <div class="rounded-lg border border-card-border p-2 relative flex justify-center" :style="CHECKER_BG">
+            <img :src="`data:image/png;base64,${cdPreviewPng}`" class="max-h-[50vh] max-w-full w-auto object-contain" :class="cdBusy ? 'opacity-50' : ''" />
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs text-text-muted">{{ cdParsed?.names?.join(', ') }} — {{ cdParsed?.ink_color }}</p>
+            <button @click="editCdText" :disabled="cdBusy" class="text-xs text-accent hover:underline disabled:opacity-50 whitespace-nowrap">
+              {{ t('orders.customDesign.editTextButton') }}
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 rounded-lg bg-gray-50 px-3 py-2">
+            <span class="text-xs text-text-secondary">{{ t('orders.customDesign.lineSpacingLabel') }}</span>
+            <div class="flex items-center gap-2">
+              <button @click="adjustCdSpacing(-CD_SPACING_STEP)" :disabled="cdBusy"
+                class="w-7 h-7 rounded-lg border border-card-border text-sm font-semibold disabled:opacity-50">−</button>
+              <input type="number" step="0.01" min="-1" max="1" v-model.number="cdLineSpacing" :disabled="cdBusy"
+                @change="submitCdSpacingInput" @keyup.enter="submitCdSpacingInput"
+                class="w-14 text-xs font-mono text-center rounded-lg border border-card-border px-1 py-1 disabled:opacity-50" />
+              <button @click="adjustCdSpacing(CD_SPACING_STEP)" :disabled="cdBusy"
+                class="w-7 h-7 rounded-lg border border-card-border text-sm font-semibold disabled:opacity-50">+</button>
+            </div>
+            <button @click="saveCdSpacingAsDefault" :disabled="cdBusy || cdSpacingSaved" class="text-xs text-accent hover:underline disabled:opacity-50 whitespace-nowrap">
+              {{ cdSpacingSaved ? t('orders.customDesign.spacingSaved') : t('orders.customDesign.saveSpacingAsDefault') }}
+            </button>
+          </div>
+
+          <div class="flex gap-3">
+            <button @click="closeCdModal" class="btn-secondary flex-1 text-sm">{{ t('common.cancel') }}</button>
+            <button @click="confirmUseCdDesign" :disabled="cdBusy" class="btn-primary flex-1 text-sm disabled:opacity-50">
+              {{ cdBusy ? t('orders.customDesign.generating') : t('orders.customDesign.useButton') }}
+            </button>
+          </div>
+        </template>
+
+        <!-- Error -->
+        <template v-else-if="cdStep === 'error'">
+          <div class="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">{{ cdErrorMsg }}</div>
+          <button @click="closeCdModal" class="btn-secondary w-full text-sm">{{ t('common.cancel') }}</button>
+        </template>
+      </div>
+    </div>
+  </Teleport>
 </template>

@@ -26,7 +26,8 @@ export default {
         }
       },
       fontFamily: {
-        sans: ['"DM Sans"', 'system-ui', 'sans-serif']
+        sans: ['"DM Sans"', 'system-ui', 'sans-serif'],
+        mono: ['"Azeret Mono"', 'ui-monospace', 'monospace']
       }
     }
   },

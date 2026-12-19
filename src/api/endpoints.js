@@ -7,7 +7,15 @@ export const authApi = {
   logout:        ()        => api.post('/auth/logout/'),
   me:            ()        => api.get('/auth/me/'),
   updateProfile: (payload) => api.patch('/auth/me/', payload),
+  // Same endpoint, multipart — for payloads that include a file (logo upload).
+  updateProfileForm: (formData) => api.patch('/auth/me/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }),
   refresh:       (refresh) => api.post('/auth/refresh/', { refresh }),
+
+  // PC storage config (Integrations → Storage tab)
+  storageConfig:       ()        => api.get('/auth/print-center/storage-config/'),
+  updateStorageConfig: (payload) => api.patch('/auth/print-center/storage-config/', payload),
 }
 
 // ── SuperAdmin ────────────────────────────────────────────────────────────────
@@ -92,6 +100,14 @@ export const teamMembersApi = {
   create:    (payload)     => api.post('/auth/my/team-members/', payload),
   update:    (pk, payload) => api.patch(`/auth/my/team-members/${pk}/`, payload),
   setStores: (pk, storeIds) => api.patch(`/auth/my/team-members/${pk}/stores/`, { store_ids: storeIds }),
+}
+
+// ── Team member management (Print Center) ────────────────────────────────────
+
+export const pcTeamMembersApi = {
+  list:   (params)      => api.get('/auth/my/pc-team-members/', { params }),
+  create: (payload)     => api.post('/auth/my/pc-team-members/', payload),
+  update: (pk, payload) => api.patch(`/auth/my/pc-team-members/${pk}/`, payload),
 }
 
 // ── Catalog ───────────────────────────────────────────────────────────────────
@@ -202,6 +218,9 @@ export const ordersApi = {
   cancel:          (id)                      => api.post(`/orders/${id}/cancel/`),
   voidLabel:       (id)                      => api.post(`/orders/${id}/void-label/`),
   buyLabel:        (id)                      => api.post(`/orders/${id}/buy-label/`),
+  markClaimed:     (id)                      => api.post(`/orders/${id}/mark-claimed/`),
+  markVoided:      (id)                      => api.post(`/orders/${id}/mark-voided/`),
+  clearShipmentResolution: (id)              => api.post(`/orders/${id}/clear-shipment-resolution/`),
   hide:            (id)                      => api.post(`/orders/${id}/hide/`),
   setShippingOverride: (id, payload)         => api.patch(`/orders/${id}/shipping-override/`, payload),
   setShippingCategory: (id, category, extra = {}) => api.patch(`/orders/${id}/shipping-category/`, { category, ...extra }),
@@ -216,6 +235,10 @@ export const ordersApi = {
   updateTag:           (id, payload)         => api.patch(`/orders/tags/${id}/`, payload),
   deleteTag:           (id)                  => api.delete(`/orders/tags/${id}/`),
 
+  // PC-side attention tag (separate from the sub-user's own tag above)
+  setAttentionTag:     (id, tagId)           => api.patch(`/orders/${id}/attention-tag/`, { tag_id: tagId }),
+  retryShipstationNotify: (id)               => api.post(`/orders/${id}/retry-shipstation-notify/`),
+
   // Product mappings
   mappings:        (params)                  => api.get('/orders/mappings/', { params }),
   mappingCount:    ()                        => api.get('/orders/mappings/count/'),
@@ -229,7 +252,6 @@ export const ordersApi = {
     { headers: { 'Content-Type': 'multipart/form-data' } },
   ),
 
-  autoMatchAll:    ()                         => api.post('/orders/auto-match-all/'),
 
   // Print center
   productionQueue:    (params)               => api.get('/orders/production-queue/', { params }),
@@ -257,6 +279,10 @@ export const designsApi = {
 
 export const coreApi = {
   banner: () => api.get('/core/banner/'),
+  inkColors:       ()          => api.get('/core/ink-colors/'),
+  createInkColor:  (payload)   => api.post('/core/ink-colors/', payload),
+  updateInkColor:  (pk, payload) => api.patch(`/core/ink-colors/${pk}/`, payload),
+  deleteInkColor:  (pk)        => api.delete(`/core/ink-colors/${pk}/`),
 }
 
 // ── Finance ───────────────────────────────────────────────────────────────────
@@ -359,20 +385,48 @@ export const productionApi = {
   batch:        (pk)        => api.get(`/production/batches/${pk}/`),
   completeBatch:(pk)        => api.patch(`/production/batches/${pk}/`, { status: 'completed' }),
   preflight:    (payload)   => api.post('/production/batches/preflight/', payload),
-  batchAction:  (pk, action)            => api.post(`/production/batches/${pk}/${action}/`),
-  orderAction:  (pk, orderId, action)   => api.post(`/production/batches/${pk}/orders/${orderId}/${action}/`),
+  batchAction:  (pk, action, payload = {})          => api.post(`/production/batches/${pk}/${action}/`, payload),
+  orderAction:  (pk, orderId, action, payload = {}) => api.post(`/production/batches/${pk}/orders/${orderId}/${action}/`, payload),
+  replaceDesign: (pk, orderId, formData) => api.post(
+    `/production/batches/${pk}/orders/${orderId}/replace-design/`, formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } },
+  ),
+  downloadAll:  (pk)        => api.get(`/production/batches/${pk}/download-all/`, { responseType: 'blob' }),
+
+  // Attention tags (PC-side, separate from the sub-user's own OrderTag)
+  listAttentionTags:   ()           => api.get('/production/attention-tags/'),
+  createAttentionTag:  (payload)    => api.post('/production/attention-tags/', payload),
+  updateAttentionTag:  (id, payload) => api.patch(`/production/attention-tags/${id}/`, payload),
+  deleteAttentionTag:  (id)         => api.delete(`/production/attention-tags/${id}/`),
 }
 
 // ── Reship Requests ──────────────────────────────────────────────────────────
 
 export const reshipApi = {
   list:    (params)   => api.get('/reship/', { params }),
+  get:     (pk)         => api.get(`/reship/${pk}/`),
   create:  (formData)  => api.post('/reship/create/', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
   }),
   approve: (pk)         => api.post(`/reship/${pk}/approve/`),
   reject:  (pk, note)   => api.post(`/reship/${pk}/reject/`, { note }),
   retryPush: (pk)       => api.post(`/reship/${pk}/retry-push/`),
+}
+
+// ── Support ───────────────────────────────────────────────────────────────────
+
+export const supportApi = {
+  list:    (params)     => api.get('/support/', { params }),
+  get:     (pk)          => api.get(`/support/${pk}/`),
+  create:  (formData)   => api.post('/support/create/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }),
+  reply:   (pk, formData) => api.post(`/support/${pk}/reply/`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }),
+  resolve: (pk)          => api.post(`/support/${pk}/resolve/`),
+  reopen:  (pk)          => api.post(`/support/${pk}/reopen/`),
+  remove:  (pk)          => api.delete(`/support/${pk}/delete/`),
 }
 
 // ── Notifications ────────────────────────────────────────────────────────────
@@ -382,4 +436,47 @@ export const notificationsApi = {
   unreadCount:  ()        => api.get('/auth/notifications/unread-count/'),
   markRead:     (pk)      => api.patch(`/auth/notifications/${pk}/`, { is_read: true }),
   markAllRead:  ()        => api.post('/auth/notifications/mark-all-read/'),
+}
+
+// ── Announcements ────────────────────────────────────────────────────────────
+
+export const announcementsApi = {
+  list:      ()        => api.get('/auth/print-center/announcements/'),
+  create:    (payload)  => api.post('/auth/print-center/announcements/', payload),
+  stop:      (pk)       => api.post(`/auth/print-center/announcements/${pk}/stop/`),
+  delete:    (pk)       => api.delete(`/auth/print-center/announcements/${pk}/`),
+  myPending: ()         => api.get('/auth/my/announcements/pending/'),
+  myList:    ()         => api.get('/auth/my/announcements/'),
+  dismiss:   (pk)        => api.post(`/auth/my/announcements/${pk}/dismiss/`),
+}
+
+// ── Canva (order-item personalization autofill) ──────────────────────────────
+
+export const canvaApi = {
+  connection:       ()           => api.get('/canva/connection/'),
+  disconnect:       ()           => api.delete('/canva/connection/'),
+  oauthStart:       ()           => api.get('/canva/oauth/start/'),
+  mappings:         ()           => api.get('/canva/design-mappings/'),
+  createMapping:    (payload)    => api.post('/canva/design-mappings/', payload),
+  updateMapping:    (pk, payload) => api.patch(`/canva/design-mappings/${pk}/`, payload),
+  deleteMapping:    (pk)         => api.delete(`/canva/design-mappings/${pk}/`),
+  parsePersonalization: (text)   => api.post('/canva/parse-personalization/', { text }),
+  generatePreview:  (orderId, itemId, payload) =>
+    api.post(`/canva/orders/${orderId}/items/${itemId}/generate-preview/`, payload),
+}
+
+export const customDesignApi = {
+  templates:        ()               => api.get('/custom-design/templates/'),
+  createTemplate:   (formData)        => api.post('/custom-design/templates/', formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } }),
+  updateTemplate:   (pk, formData)    => api.patch(`/custom-design/templates/${pk}/`, formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } }),
+  deleteTemplate:   (pk)              => api.delete(`/custom-design/templates/${pk}/`),
+  previewTemplate:  (pk, text)        => api.post(`/custom-design/templates/${pk}/preview/`, { text }),
+  parsePersonalization: (text)        => api.post('/custom-design/parse-personalization/', { text }),
+  historicalExamples: (skus)         => api.get(`/custom-design/historical-examples/?${
+    (Array.isArray(skus) ? skus : [skus]).map(s => `sku=${encodeURIComponent(s)}`).join('&')
+  }`),
+  generatePreview:  (orderId, itemId, payload) =>
+    api.post(`/custom-design/orders/${orderId}/items/${itemId}/generate-preview/`, payload),
 }

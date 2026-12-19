@@ -1,7 +1,10 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { superAdminApi, catalogApi } from '@/api/endpoints'
 import { confirmDialog } from '@/composables/useConfirm'
+
+const { t } = useI18n()
 
 const SIZE_ORDER = ['XS','S','SM','M','ML','L','XL','1XL','2XL','XXL','3XL','XXXL','4XL','5XL','6XL']
 function sizeRank(s) {
@@ -77,7 +80,7 @@ async function saveCategory() {
     catName.value   = ''
     catParent.value = ''
   } catch (e) {
-    catError.value = e?.response?.data?.name?.[0] ?? e?.response?.data?.detail ?? 'Failed to create.'
+    catError.value = e?.response?.data?.name?.[0] ?? e?.response?.data?.detail ?? t('productFormModal.category.createFailed')
   } finally {
     catSaving.value = false
   }
@@ -94,19 +97,19 @@ async function saveEditCat(cat) {
     if (idx !== -1) cats.value[idx] = { ...cats.value[idx], name: catEditName.value }
     catEditId.value = null
   } catch (e) {
-    catError.value = e?.response?.data?.name?.[0] ?? 'Failed to rename.'
+    catError.value = e?.response?.data?.name?.[0] ?? t('productFormModal.category.renameFailed')
   } finally { catSavingEdit.value = false }
 }
 
 async function deleteCat(cat) {
-  if (!(await confirmDialog({ title: `Delete category "${cat.name}"?`, danger: true }))) return
+  if (!(await confirmDialog({ title: t('productFormModal.category.deleteConfirmTitle', { name: cat.name }), danger: true }))) return
   catDeleting.value = cat.id; catError.value = ''
   try {
     await superAdminApi.deleteCategory(cat.id)
     cats.value = cats.value.filter(c => c.id !== cat.id)
     if (form.category === cat.id) form.category = ''
   } catch (e) {
-    catError.value = e?.response?.data?.detail ?? 'Cannot delete — category may be in use.'
+    catError.value = e?.response?.data?.detail ?? t('productFormModal.category.deleteFailed')
   } finally { catDeleting.value = null }
 }
 
@@ -118,7 +121,7 @@ async function saveBrand() {
     form.brand      = data.id
     brandName.value = ''
   } catch (e) {
-    brandError.value = e?.response?.data?.name?.[0] ?? e?.response?.data?.detail ?? 'Failed to create.'
+    brandError.value = e?.response?.data?.name?.[0] ?? e?.response?.data?.detail ?? t('productFormModal.brand.createFailed')
   } finally {
     brandSaving.value = false
   }
@@ -135,19 +138,19 @@ async function saveEditBrand(b) {
     if (idx !== -1) brands.value[idx] = { ...brands.value[idx], name: brandEditName.value }
     brandEditId.value = null
   } catch (e) {
-    brandError.value = e?.response?.data?.name?.[0] ?? 'Failed to rename.'
+    brandError.value = e?.response?.data?.name?.[0] ?? t('productFormModal.brand.renameFailed')
   } finally { brandSavingEdit.value = false }
 }
 
 async function deleteBrand(b) {
-  if (!(await confirmDialog({ title: `Delete brand "${b.name}"?`, danger: true }))) return
+  if (!(await confirmDialog({ title: t('productFormModal.brand.deleteConfirmTitle', { name: b.name }), danger: true }))) return
   brandDeleting.value = b.id; brandError.value = ''
   try {
     await superAdminApi.deleteBrand(b.id)
     brands.value = brands.value.filter(br => br.id !== b.id)
     if (form.brand === b.id) form.brand = ''
   } catch (e) {
-    brandError.value = e?.response?.data?.detail ?? 'Cannot delete — brand may be in use.'
+    brandError.value = e?.response?.data?.detail ?? t('productFormModal.brand.deleteFailed')
   } finally { brandDeleting.value = null }
 }
 
@@ -172,8 +175,8 @@ function loadProduct(p) {
     imageFile.value    = null
     imagePreview.value = ''
     imageCleared.value = false
-    dims.value[0].label = 'Size'
-    dims.value[1].label = 'Color'
+    dims.value[0].label = t('productFormModal.defaultSizeLabel')
+    dims.value[1].label = t('productFormModal.defaultColorLabel')
     return
   }
   Object.assign(form, {
@@ -193,8 +196,8 @@ function loadProduct(p) {
   imageFile.value    = null
   imagePreview.value = p.primary_image ?? ''
   imageCleared.value = false
-  dims.value[0].label = p.variant1_label ?? 'Size'
-  dims.value[1].label = p.variant2_label ?? 'Color'
+  dims.value[0].label = p.variant1_label ?? t('productFormModal.defaultSizeLabel')
+  dims.value[1].label = p.variant2_label ?? t('productFormModal.defaultColorLabel')
 }
 
 function onImageChange(e) {
@@ -214,8 +217,8 @@ function removeImage() {
 
 const numDims = ref(2)
 const dims    = ref([
-  { label: 'Size',  options: [], input: '' },
-  { label: 'Color', options: [], input: '' },
+  { label: t('productFormModal.defaultSizeLabel'),  options: [], input: '' },
+  { label: t('productFormModal.defaultColorLabel'), options: [], input: '' },
 ])
 
 function addOption(di) {
@@ -355,7 +358,7 @@ async function saveAllVariants() {
       else                             await catalogApi.updateVariant(props.product.id, v.id, payload)
     }
     existingVariants.value = cloneVariants(localVariants.value)
-  } catch { varErr.value = 'Failed to save changes.' }
+  } catch { varErr.value = t('productFormModal.errors.failedToSaveChanges') }
   finally { savingAllVariants.value = false }
 }
 
@@ -429,7 +432,7 @@ async function loadVariants() {
       syncSizeDimsRows()
     }
     localVariants.value = cloneVariants(existingVariants.value)
-  } catch { varErr.value = 'Failed to load variants.' }
+  } catch { varErr.value = t('productFormModal.errors.failedToLoadVariants') }
   finally { varLoad.value = false }
 }
 
@@ -483,7 +486,7 @@ async function saveSizeDimsRow(row) {
       row.id = data.id
     }
   } catch (e) {
-    sizeDimsErr.value = e?.response?.data?.detail ?? 'Failed to save dimensions.'
+    sizeDimsErr.value = e?.response?.data?.detail ?? t('productFormModal.errors.failedToSaveDimensions')
   } finally { sizeDimsSaving.value = false }
 }
 
@@ -524,7 +527,7 @@ async function addDimRule(row) {
       [row.id]: [...(dimRulesMap.value[row.id] || []), data],
     }
     newRuleForm.value = null
-  } catch { sizeDimsErr.value = 'Failed to add rule.' }
+  } catch { sizeDimsErr.value = t('productFormModal.errors.failedToAddRule') }
   finally { savingRule.value = false }
 }
 
@@ -536,7 +539,7 @@ async function deleteDimRule(sizeDimsId, ruleId) {
       ...dimRulesMap.value,
       [sizeDimsId]: (dimRulesMap.value[sizeDimsId] || []).filter(r => r.id !== ruleId),
     }
-  } catch { sizeDimsErr.value = 'Failed to delete rule.' }
+  } catch { sizeDimsErr.value = t('productFormModal.errors.failedToDeleteRule') }
 }
 
 async function deleteV(v) {
@@ -546,7 +549,7 @@ async function deleteV(v) {
     else                             await catalogApi.deleteVariant(props.product.id, v.id)
     existingVariants.value = existingVariants.value.filter(e => e.id !== v.id)
     localVariants.value    = localVariants.value.filter(e => e.id !== v.id)
-  } catch { varErr.value = 'Failed to delete.' }
+  } catch { varErr.value = t('productFormModal.errors.failedToDelete') }
 }
 
 function startAddV() { showAddMenu.value = true }
@@ -598,7 +601,7 @@ async function submitNewV() {
     cancelAddV()
   } catch (e) {
     const d = e?.response?.data
-    varErr.value = d?.detail ?? (typeof d === 'object' ? JSON.stringify(d) : 'Failed.')
+    varErr.value = d?.detail ?? (typeof d === 'object' ? JSON.stringify(d) : t('productFormModal.errors.failed'))
   } finally { addingV.value = false }
 }
 
@@ -630,8 +633,8 @@ function buildFd() {
     fd.append('is_media_mail_eligible', form.is_media_mail_eligible ? 'true' : 'false')
   }
   if (props.role === 'superadmin' && form.base_price) fd.append('base_price', form.base_price)
-  fd.append('variant1_label', dims.value[0].label || 'Size')
-  fd.append('variant2_label', dims.value[1].label || 'Color')
+  fd.append('variant1_label', dims.value[0].label || t('productFormModal.defaultSizeLabel'))
+  fd.append('variant2_label', dims.value[1].label || t('productFormModal.defaultColorLabel'))
   if (imageFile.value) fd.append('primary_image', imageFile.value)
   // Empty string is NOT appended — Django rejects it as "not a file".
   // Explicit clears are handled separately with a JSON PATCH after the multipart save.
@@ -654,7 +657,7 @@ async function saveInfo() {
   } catch (e) {
     saveErr.value = e?.response?.data
       ? Object.entries(e.response.data).map(([k, v]) => `${k}: ${v}`).join(' | ')
-      : 'Save failed.'
+      : t('productFormModal.errors.saveFailed')
   } finally { saving.value = false }
 }
 
@@ -698,7 +701,7 @@ async function saveCreate() {
   } catch (e) {
     saveErr.value = e?.response?.data
       ? Object.entries(e.response.data).map(([k, v]) => `${k}: ${v}`).join(' | ')
-      : 'Save failed.'
+      : t('productFormModal.errors.saveFailed')
   } finally { saving.value = false }
 }
 
@@ -741,7 +744,7 @@ async function saveDimSpecs() {
     }
     await catalogApi.savePrintAreaDims(props.product.id, items)
   } catch (e) {
-    dimsErr.value = e?.response?.data?.detail ?? 'Failed to save.'
+    dimsErr.value = e?.response?.data?.detail ?? t('common.failedToSave')
   } finally { dimsSaving.value = false }
 }
 
@@ -767,7 +770,7 @@ async function toggleSizeMode(area) {
     area.size_mode = next
     followersOf(area).forEach(a => { a.size_mode = next })
   } catch (e) {
-    printAreaErr.value = e?.response?.data?.detail ?? 'Failed to change the size type.'
+    printAreaErr.value = e?.response?.data?.detail ?? t('productFormModal.errors.failedToChangeSizeType')
   }
 }
 
@@ -778,7 +781,7 @@ async function detachSizes(area) {
     await catalogApi.updatePrintArea(props.product.id, area.id, { size_from: null })
     area.size_from = null
   } catch (e) {
-    printAreaErr.value = e?.response?.data?.detail ?? 'Failed to change the sizes.'
+    printAreaErr.value = e?.response?.data?.detail ?? t('productFormModal.errors.failedToChangeSizes')
   }
 }
 
@@ -793,15 +796,15 @@ async function addPrintArea() {
     await reloadAreas()          // a left/right twin may have been linked to this one
     newAreaForm.value = null
   } catch (e) {
-    printAreaErr.value = e?.response?.data?.detail ?? e?.response?.data?.name?.[0] ?? 'Failed to add.'
+    printAreaErr.value = e?.response?.data?.detail ?? e?.response?.data?.name?.[0] ?? t('productFormModal.errors.failedToAdd')
   } finally { savingArea.value = false }
 }
 
 async function removePrintArea(area) {
   if (!props.product) return
   if (!(await confirmDialog({
-    title: `Remove "${area.name}"?`,
-    message: 'Its size specs for this product will be deleted too.',
+    title: t('productFormModal.printAreas.removeConfirmTitle', { name: area.name }),
+    message: t('productFormModal.printAreas.removeConfirmMessage'),
     danger: true,
   }))) return
   printAreaErr.value = ''
@@ -809,7 +812,7 @@ async function removePrintArea(area) {
     await catalogApi.deletePrintArea(props.product.id, area.id)
     printAreas.value = printAreas.value.filter(a => a.id !== area.id)
   } catch (e) {
-    printAreaErr.value = e?.response?.data?.detail ?? 'Failed to delete.'
+    printAreaErr.value = e?.response?.data?.detail ?? t('productFormModal.errors.failedToDelete')
   }
 }
 
@@ -821,7 +824,7 @@ async function uploadPrintAreaIcon(area, file) {
     const { data } = await catalogApi.updatePrintArea(props.product.id, area.id, fd)
     area.icon = data.icon
   } catch (e) {
-    printAreaErr.value = e?.response?.data?.detail ?? 'Icon upload failed.'
+    printAreaErr.value = e?.response?.data?.detail ?? t('productFormModal.errors.iconUploadFailed')
   }
 }
 
@@ -834,9 +837,9 @@ onMounted(() => {
 })
 
 // Label for "price" column — SA calls it price, PC calls the field cost but we show "Price"
-const priceLabel = computed(() => 'Price ($)')
-const v1Label    = computed(() => dims.value[0].label || 'Var 1')
-const v2Label    = computed(() => dims.value[1].label || 'Var 2')
+const priceLabel = computed(() => t('productFormModal.step3.priceLabel'))
+const v1Label    = computed(() => dims.value[0].label || t('productFormModal.defaultVar1Label'))
+const v2Label    = computed(() => dims.value[1].label || t('productFormModal.defaultVar2Label'))
 </script>
 
 <template>
@@ -845,7 +848,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
     <div v-if="catModal" class="fixed inset-0 bg-black/60 flex items-center justify-center z-[70] p-4">
       <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm flex flex-col max-h-[80vh] overflow-hidden">
         <div class="px-5 py-4 border-b border-card-border flex items-center justify-between shrink-0">
-          <h3 class="font-semibold">Manage Categories</h3>
+          <h3 class="font-semibold">{{ t('productFormModal.category.manage') }}</h3>
           <button @click="catModal = false; catEditId = null; catError = ''"
             class="text-text-muted hover:text-text-primary text-xl leading-none">✕</button>
         </div>
@@ -861,7 +864,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
             <template v-if="catEditId !== cat.id">
               <span class="flex-1 text-sm truncate">{{ cat.parent ? '— ' : '' }}{{ cat.name }}</span>
               <button @click="startEditCat(cat)"
-                class="text-xs text-accent opacity-0 group-hover:opacity-100 hover:underline shrink-0">Rename</button>
+                class="text-xs text-accent opacity-0 group-hover:opacity-100 hover:underline shrink-0">{{ t('productFormModal.rename') }}</button>
               <button v-if="role === 'superadmin' || role === 'print_center'" @click="deleteCat(cat)"
                 :disabled="catDeleting === cat.id"
                 class="text-xs text-red-400 opacity-0 group-hover:opacity-100 hover:text-red-600 shrink-0 disabled:opacity-30">✕</button>
@@ -871,28 +874,28 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
               <input v-model="catEditName" type="text" @keyup.enter="saveEditCat(cat)" @keyup.escape="cancelEditCat"
                 class="flex-1 rounded border border-accent px-2 py-1 text-sm" autofocus />
               <button @click="saveEditCat(cat)" :disabled="catSavingEdit || !catEditName"
-                class="text-xs text-emerald-600 hover:underline shrink-0 disabled:opacity-40">Save</button>
+                class="text-xs text-emerald-600 hover:underline shrink-0 disabled:opacity-40">{{ t('common.save') }}</button>
               <button @click="cancelEditCat" class="text-xs text-text-muted hover:text-text-primary shrink-0">✕</button>
             </template>
           </div>
 
-          <div v-if="!cats.length" class="text-xs text-text-muted text-center py-3">No categories yet.</div>
+          <div v-if="!cats.length" class="text-xs text-text-muted text-center py-3">{{ t('productFormModal.category.noneYet') }}</div>
         </div>
 
         <!-- Add new -->
         <div class="px-4 py-3 border-t border-card-border shrink-0 space-y-2">
-          <div class="text-xs font-medium text-text-secondary">Add New Category</div>
+          <div class="text-xs font-medium text-text-secondary">{{ t('productFormModal.category.addNew') }}</div>
           <select v-model="catParent" class="w-full rounded-lg border border-card-border px-3 py-1.5 text-sm">
-            <option value="">Top-level category</option>
+            <option value="">{{ t('productFormModal.category.topLevel') }}</option>
             <option v-for="c in cats.filter(c => !c.parent)" :key="c.id" :value="c.id">
-              Subcategory of {{ c.name }}
+              {{ t('productFormModal.category.subcategoryOf', { name: c.name }) }}
             </option>
           </select>
           <div class="flex gap-2">
-            <input v-model="catName" type="text" placeholder="Category name" @keyup.enter="saveCategory"
+            <input v-model="catName" type="text" :placeholder="t('productFormModal.category.namePlaceholder')" @keyup.enter="saveCategory"
               class="flex-1 rounded-lg border border-card-border px-3 py-1.5 text-sm" />
             <button @click="saveCategory" :disabled="catSaving || !catName"
-              class="btn-primary text-sm px-4 disabled:opacity-50">{{ catSaving ? '…' : 'Add' }}</button>
+              class="btn-primary text-sm px-4 disabled:opacity-50">{{ catSaving ? '…' : t('common.add') }}</button>
           </div>
         </div>
       </div>
@@ -904,7 +907,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
     <div v-if="brandModal" class="fixed inset-0 bg-black/60 flex items-center justify-center z-[70] p-4">
       <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm flex flex-col max-h-[80vh] overflow-hidden">
         <div class="px-5 py-4 border-b border-card-border flex items-center justify-between shrink-0">
-          <h3 class="font-semibold">Manage Brands</h3>
+          <h3 class="font-semibold">{{ t('productFormModal.brand.manage') }}</h3>
           <button @click="brandModal = false; brandEditId = null; brandError = ''"
             class="text-text-muted hover:text-text-primary text-xl leading-none">✕</button>
         </div>
@@ -919,7 +922,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
             <template v-if="brandEditId !== b.id">
               <span class="flex-1 text-sm truncate">{{ b.name }}</span>
               <button @click="startEditBrand(b)"
-                class="text-xs text-accent opacity-0 group-hover:opacity-100 hover:underline shrink-0">Rename</button>
+                class="text-xs text-accent opacity-0 group-hover:opacity-100 hover:underline shrink-0">{{ t('productFormModal.rename') }}</button>
               <button v-if="role === 'superadmin'" @click="deleteBrand(b)"
                 :disabled="brandDeleting === b.id"
                 class="text-xs text-red-400 opacity-0 group-hover:opacity-100 hover:text-red-600 shrink-0 disabled:opacity-30">✕</button>
@@ -929,22 +932,22 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
               <input v-model="brandEditName" type="text" @keyup.enter="saveEditBrand(b)" @keyup.escape="cancelEditBrand"
                 class="flex-1 rounded border border-accent px-2 py-1 text-sm" autofocus />
               <button @click="saveEditBrand(b)" :disabled="brandSavingEdit || !brandEditName"
-                class="text-xs text-emerald-600 hover:underline shrink-0 disabled:opacity-40">Save</button>
+                class="text-xs text-emerald-600 hover:underline shrink-0 disabled:opacity-40">{{ t('common.save') }}</button>
               <button @click="cancelEditBrand" class="text-xs text-text-muted hover:text-text-primary shrink-0">✕</button>
             </template>
           </div>
 
-          <div v-if="!brands.length" class="text-xs text-text-muted text-center py-3">No brands yet.</div>
+          <div v-if="!brands.length" class="text-xs text-text-muted text-center py-3">{{ t('productFormModal.brand.noneYet') }}</div>
         </div>
 
         <!-- Add new -->
         <div class="px-4 py-3 border-t border-card-border shrink-0 space-y-2">
-          <div class="text-xs font-medium text-text-secondary">Add New Brand</div>
+          <div class="text-xs font-medium text-text-secondary">{{ t('productFormModal.brand.addNew') }}</div>
           <div class="flex gap-2">
-            <input v-model="brandName" type="text" placeholder="Brand name" @keyup.enter="saveBrand"
+            <input v-model="brandName" type="text" :placeholder="t('productFormModal.brand.namePlaceholder')" @keyup.enter="saveBrand"
               class="flex-1 rounded-lg border border-card-border px-3 py-1.5 text-sm" />
             <button @click="saveBrand" :disabled="brandSaving || !brandName"
-              class="btn-primary text-sm px-4 disabled:opacity-50">{{ brandSaving ? '…' : 'Add' }}</button>
+              class="btn-primary text-sm px-4 disabled:opacity-50">{{ brandSaving ? '…' : t('common.add') }}</button>
           </div>
         </div>
       </div>
@@ -960,14 +963,14 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
         <div class="px-6 py-4 border-b border-card-border shrink-0">
           <div class="flex items-center justify-between">
             <h3 class="font-semibold text-lg">
-              {{ mode === 'create' ? 'New Product' : 'Edit Product' }}
+              {{ mode === 'create' ? t('productFormModal.title.new') : t('productFormModal.title.edit') }}
             </h3>
             <button @click="emit('close')" class="text-text-muted hover:text-text-primary text-xl leading-none">✕</button>
           </div>
 
           <!-- Step indicator (create) -->
           <div v-if="mode === 'create'" class="flex items-center gap-1 mt-3">
-            <template v-for="(label, i) in ['Product Info', 'Variant Options', 'Set Prices']" :key="i">
+            <template v-for="(label, i) in [t('productFormModal.steps.productInfo'), t('productFormModal.steps.variantOptions'), t('productFormModal.steps.setPrices')]" :key="i">
               <div class="flex items-center gap-1.5">
                 <div class="w-6 h-6 rounded-full text-xs flex items-center justify-center font-semibold shrink-0"
                   :class="step === i+1 ? 'bg-accent text-white'
@@ -986,17 +989,17 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
 
           <!-- Tab switcher (edit) -->
           <div v-else class="flex gap-1 mt-3">
-            <button v-for="t in [
-              { key: 'info',        label: 'Product Info' },
-              { key: 'variants',    label: `Variants (${localVariants.length})` },
-              ...(role !== 'superadmin' ? [{ key: 'print_areas', label: `Print Areas (${printAreas.length})` }] : []),
-            ]" :key="t.key"
-              @click="editTab = t.key"
+            <button v-for="tabItem in [
+              { key: 'info',        label: t('productFormModal.tabs.info') },
+              { key: 'variants',    label: t('productFormModal.tabs.variants', { count: localVariants.length }) },
+              ...(role !== 'superadmin' ? [{ key: 'print_areas', label: t('productFormModal.tabs.printAreas', { count: printAreas.length }) }] : []),
+            ]" :key="tabItem.key"
+              @click="editTab = tabItem.key"
               class="px-3 py-1.5 text-base rounded-lg transition"
-              :class="editTab === t.key
+              :class="editTab === tabItem.key
                 ? 'bg-accent-light text-accent-dark font-medium'
                 : 'text-text-secondary hover:text-text-primary hover:bg-sidebar-bg'">
-              {{ t.label }}
+              {{ tabItem.label }}
             </button>
           </div>
         </div>
@@ -1010,69 +1013,69 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
 
             <div class="grid grid-cols-2 gap-4">
               <div class="col-span-2">
-                <label class="text-sm text-text-secondary block mb-1">Product Name *</label>
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.productName') }}</label>
                 <input v-model="form.name" type="text" class="input" />
               </div>
 
               <div>
-                <label class="text-sm text-text-secondary block mb-1">Product Code (optional)</label>
-                <input v-model="form.sku" type="text" placeholder="e.g. G18000" class="input font-mono" />
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.productCode') }}</label>
+                <input v-model="form.sku" type="text" :placeholder="t('productFormModal.fields.productCodePlaceholder')" class="input font-mono" />
               </div>
 
               <div>
-                <label class="text-sm text-text-secondary block mb-1">Badge</label>
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.badge') }}</label>
                 <select v-model="form.badge" class="input">
-                  <option value="">None</option>
-                  <option value="popular">Popular</option>
-                  <option value="new">New</option>
-                  <option value="bestseller">Bestseller</option>
+                  <option value="">{{ t('productFormModal.fields.badgeNone') }}</option>
+                  <option value="popular">{{ t('productFormModal.fields.badgePopular') }}</option>
+                  <option value="new">{{ t('productFormModal.fields.badgeNew') }}</option>
+                  <option value="bestseller">{{ t('productFormModal.fields.badgeBestseller') }}</option>
                 </select>
               </div>
 
               <div>
                 <div class="flex items-center justify-between mb-1">
-                  <label class="text-sm text-text-secondary">Category</label>
-                  <button @click="catModal = true" class="text-xs text-accent hover:underline">Manage</button>
+                  <label class="text-sm text-text-secondary">{{ t('productFormModal.fields.category') }}</label>
+                  <button @click="catModal = true" class="text-xs text-accent hover:underline">{{ t('productFormModal.manage') }}</button>
                 </div>
                 <select v-model="form.category" class="input">
-                  <option value="">— None —</option>
+                  <option value="">{{ t('productFormModal.fields.noneOption') }}</option>
                   <option v-for="c in cats" :key="c.id" :value="c.id">{{ c.name }}</option>
                 </select>
               </div>
 
               <div>
-                <label class="text-sm text-text-secondary block mb-1">Subcategory (optional)</label>
-                <input v-model="form.subcategory" type="text" placeholder="e.g. T-Shirts, Sweatshirts" class="input" />
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.subcategory') }}</label>
+                <input v-model="form.subcategory" type="text" :placeholder="t('productFormModal.fields.subcategoryPlaceholder')" class="input" />
               </div>
 
               <div>
-                <label class="text-sm text-text-secondary block mb-1">Age (optional)</label>
-                <input v-model="form.age" type="text" placeholder="e.g. Adult, Youth, Kids" class="input" />
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.age') }}</label>
+                <input v-model="form.age" type="text" :placeholder="t('productFormModal.fields.agePlaceholder')" class="input" />
               </div>
 
               <div>
                 <div class="flex items-center justify-between mb-1">
-                  <label class="text-sm text-text-secondary">Brand</label>
-                  <button @click="brandModal = true" class="text-xs text-accent hover:underline">Manage</button>
+                  <label class="text-sm text-text-secondary">{{ t('productFormModal.fields.brand') }}</label>
+                  <button @click="brandModal = true" class="text-xs text-accent hover:underline">{{ t('productFormModal.manage') }}</button>
                 </div>
                 <select v-model="form.brand" class="input">
-                  <option value="">— None —</option>
+                  <option value="">{{ t('productFormModal.fields.noneOption') }}</option>
                   <option v-for="b in brands" :key="b.id" :value="b.id">{{ b.name }}</option>
                 </select>
               </div>
 
               <div v-if="role === 'superadmin'">
-                <label class="text-sm text-text-secondary block mb-1">Base Price ($)</label>
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.basePrice') }}</label>
                 <input v-model="form.base_price" type="number" step="0.01" min="0" class="input" />
               </div>
 
               <div class="col-span-2">
-                <label class="text-sm text-text-secondary block mb-1">Description</label>
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.description') }}</label>
                 <textarea v-model="form.description" rows="2" class="input resize-none" />
               </div>
 
               <div class="col-span-2">
-                <label class="text-sm text-text-secondary block mb-1">Product Image</label>
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.productImage') }}</label>
                 <div v-if="imagePreview" class="relative inline-block mb-2">
                   <img :src="imagePreview" alt="preview" class="h-24 w-24 object-cover rounded-lg border border-card-border" />
                   <button @click="removeImage"
@@ -1080,7 +1083,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                 </div>
                 <label class="flex cursor-pointer">
                   <div class="flex-1 rounded-lg border border-dashed border-card-border px-3 py-2.5 text-sm text-text-muted hover:border-accent hover:text-accent transition text-center">
-                    {{ imageFile ? imageFile.name : (imagePreview ? 'Change image…' : 'Click to upload image') }}
+                    {{ imageFile ? imageFile.name : (imagePreview ? t('productFormModal.fields.changeImage') : t('productFormModal.fields.clickToUpload')) }}
                   </div>
                   <input type="file" accept="image/*" class="hidden" @change="onImageChange" />
                 </label>
@@ -1089,7 +1092,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
               <div class="col-span-2">
                 <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
                   <input type="checkbox" v-model="form.is_active" class="accent-accent" />
-                  Active
+                  {{ t('productFormModal.fields.active') }}
                 </label>
               </div>
             </div>
@@ -1099,12 +1102,12 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
           <div v-if="mode === 'create' && step === 2" class="p-6 space-y-5">
 
             <div>
-              <label class="text-sm text-text-secondary block mb-2">Number of variation types</label>
+              <label class="text-sm text-text-secondary block mb-2">{{ t('productFormModal.step2.numVariationTypes') }}</label>
               <div class="flex flex-wrap gap-4">
                 <label v-for="n in [0, 1, 2]" :key="n" class="flex items-center gap-2 cursor-pointer">
                   <input type="radio" v-model="numDims" :value="n" class="accent-accent" />
                   <span class="text-sm">
-                    {{ n === 0 ? 'None — single variant' : n === 1 ? '1 type (e.g. Size only)' : '2 types (e.g. Size + Color)' }}
+                    {{ n === 0 ? t('productFormModal.step2.optionNone') : n === 1 ? t('productFormModal.step2.option1') : t('productFormModal.step2.option2') }}
                   </span>
                 </label>
               </div>
@@ -1113,16 +1116,16 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
             <!-- Dimension 1 -->
             <div v-if="numDims >= 1" class="p-4 rounded-xl border border-card-border space-y-3">
               <div class="flex items-center gap-3">
-                <span class="text-xs text-text-secondary w-28 shrink-0">Variation 1 name</span>
-                <input v-model="dims[0].label" type="text" placeholder="e.g. Size"
+                <span class="text-xs text-text-secondary w-28 shrink-0">{{ t('productFormModal.step2.variation1Name') }}</span>
+                <input v-model="dims[0].label" type="text" :placeholder="t('productFormModal.step2.sizePlaceholder')"
                   class="w-40 rounded-lg border border-card-border px-3 py-1.5 text-sm" />
               </div>
               <div class="flex items-center gap-2">
-                <span class="text-xs text-text-secondary w-28 shrink-0">Add options</span>
-                <input v-model="dims[0].input" type="text" placeholder="S, M, L, XL — Enter to add"
+                <span class="text-xs text-text-secondary w-28 shrink-0">{{ t('productFormModal.step2.addOptions') }}</span>
+                <input v-model="dims[0].input" type="text" :placeholder="t('productFormModal.step2.sizeOptionsPlaceholder')"
                   @keydown.enter.prevent="addOption(0)"
                   class="flex-1 rounded-lg border border-card-border px-3 py-1.5 text-sm" />
-                <button @click="addOption(0)" class="btn-secondary text-xs py-1.5 px-3">Add</button>
+                <button @click="addOption(0)" class="btn-secondary text-xs py-1.5 px-3">{{ t('common.add') }}</button>
               </div>
               <div class="flex flex-wrap gap-1.5 min-h-[28px]">
                 <span v-for="(opt, i) in dims[0].options" :key="i"
@@ -1130,7 +1133,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                   {{ opt }}
                   <button @click="removeOption(0, i)" class="hover:text-red-600 ml-0.5 leading-none">×</button>
                 </span>
-                <span v-if="!dims[0].options.length" class="text-xs text-text-muted self-center">No options added yet</span>
+                <span v-if="!dims[0].options.length" class="text-xs text-text-muted self-center">{{ t('productFormModal.step2.noOptionsYet') }}</span>
               </div>
               <div class="text-xs text-text-muted">{{ dims[0].options.length }} / 50</div>
             </div>
@@ -1138,16 +1141,16 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
             <!-- Dimension 2 -->
             <div v-if="numDims >= 2" class="p-4 rounded-xl border border-card-border space-y-3">
               <div class="flex items-center gap-3">
-                <span class="text-xs text-text-secondary w-28 shrink-0">Variation 2 name</span>
-                <input v-model="dims[1].label" type="text" placeholder="e.g. Color"
+                <span class="text-xs text-text-secondary w-28 shrink-0">{{ t('productFormModal.step2.variation2Name') }}</span>
+                <input v-model="dims[1].label" type="text" :placeholder="t('productFormModal.step2.colorPlaceholder')"
                   class="w-40 rounded-lg border border-card-border px-3 py-1.5 text-sm" />
               </div>
               <div class="flex items-center gap-2">
-                <span class="text-xs text-text-secondary w-28 shrink-0">Add options</span>
-                <input v-model="dims[1].input" type="text" placeholder="Black, White, Navy — Enter to add"
+                <span class="text-xs text-text-secondary w-28 shrink-0">{{ t('productFormModal.step2.addOptions') }}</span>
+                <input v-model="dims[1].input" type="text" :placeholder="t('productFormModal.step2.colorOptionsPlaceholder')"
                   @keydown.enter.prevent="addOption(1)"
                   class="flex-1 rounded-lg border border-card-border px-3 py-1.5 text-sm" />
-                <button @click="addOption(1)" class="btn-secondary text-xs py-1.5 px-3">Add</button>
+                <button @click="addOption(1)" class="btn-secondary text-xs py-1.5 px-3">{{ t('common.add') }}</button>
               </div>
               <div class="flex flex-wrap gap-1.5 min-h-[28px]">
                 <span v-for="(opt, i) in dims[1].options" :key="i"
@@ -1155,14 +1158,14 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                   {{ opt }}
                   <button @click="removeOption(1, i)" class="hover:text-red-600 ml-0.5 leading-none">×</button>
                 </span>
-                <span v-if="!dims[1].options.length" class="text-xs text-text-muted self-center">No options added yet</span>
+                <span v-if="!dims[1].options.length" class="text-xs text-text-muted self-center">{{ t('productFormModal.step2.noOptionsYet') }}</span>
               </div>
               <div class="text-xs text-text-muted">{{ dims[1].options.length }} / 50</div>
             </div>
 
             <div class="text-sm text-center text-text-secondary">
               <span class="font-semibold text-text-primary">{{ comboCount }}</span>
-              variant{{ comboCount !== 1 ? 's' : '' }} will be generated
+              {{ comboCount !== 1 ? t('productFormModal.step2.variantsWillBeGenerated') : t('productFormModal.step2.variantWillBeGenerated') }}
             </div>
           </div>
 
@@ -1173,7 +1176,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
             <!-- Package Dimensions (PC role only) -->
             <div v-if="role !== 'superadmin'"
               class="flex flex-wrap items-center gap-3 px-4 py-3 bg-blue-50 rounded-xl border border-blue-100">
-              <span class="text-xs font-medium text-text-secondary shrink-0">Package Dims (inches):</span>
+              <span class="text-xs font-medium text-text-secondary shrink-0">{{ t('productFormModal.step3.packageDims') }}</span>
               <div class="flex items-center gap-1">
                 <span class="text-[11px] text-text-muted">L</span>
                 <input v-model="globalDims.l" type="number" step="0.1" min="0" placeholder="12"
@@ -1195,32 +1198,32 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                   class="w-14 rounded-lg border border-card-border px-2 py-1 text-sm" />
               </div>
               <div class="flex items-center gap-1">
-                <span class="text-[11px] text-text-muted">per</span>
+                <span class="text-[11px] text-text-muted">{{ t('productFormModal.step3.per') }}</span>
                 <input v-model.number="globalDims.h_step" type="number" step="1" min="1" placeholder="1"
                   class="w-12 rounded-lg border border-card-border px-2 py-1 text-sm" />
-                <span class="text-[11px] text-text-muted">items</span>
+                <span class="text-[11px] text-text-muted">{{ t('productFormModal.step3.items') }}</span>
               </div>
               <label class="flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer">
                 <input type="checkbox" v-model="globalDims.stackable" class="accent-accent" />
-                Stackable
+                {{ t('productFormModal.fields.stackable') }}
               </label>
-              <span class="text-[11px] text-text-muted ml-auto">Applied to all variants</span>
+              <span class="text-[11px] text-text-muted ml-auto">{{ t('productFormModal.step3.appliedToAllVariants') }}</span>
             </div>
 
             <!-- Bulk bar -->
             <div class="flex flex-wrap items-center gap-3 px-4 py-3 bg-sidebar-bg rounded-xl border border-card-border">
-              <span class="text-xs font-medium text-text-secondary shrink-0">Bulk set selected:</span>
+              <span class="text-xs font-medium text-text-secondary shrink-0">{{ t('productFormModal.step3.bulkSetSelected') }}</span>
               <div class="flex items-center gap-1.5">
-                <span class="text-xs text-text-muted">Price $</span>
+                <span class="text-xs text-text-muted">{{ t('productFormModal.step3.priceDollar') }}</span>
                 <input v-model="bulkPrice" type="number" step="0.01" min="0" placeholder="0.00"
                   class="w-24 rounded-lg border border-card-border px-2 py-1 text-sm" />
               </div>
               <div class="flex items-center gap-1.5">
-                <span class="text-xs text-text-muted">Weight oz</span>
+                <span class="text-xs text-text-muted">{{ t('productFormModal.step3.weightOz') }}</span>
                 <input v-model="bulkWeight" type="number" step="0.01" min="0" placeholder="0"
                   class="w-20 rounded-lg border border-card-border px-2 py-1 text-sm" />
               </div>
-              <button @click="applyBulk" class="btn-primary text-xs py-1.5 px-3 shrink-0">Apply</button>
+              <button @click="applyBulk" class="btn-primary text-xs py-1.5 px-3 shrink-0">{{ t('productFormModal.step3.apply') }}</button>
             </div>
 
             <!-- Table -->
@@ -1234,8 +1237,8 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                     <th v-if="numDims >= 1" class="text-left px-3 py-2">{{ v1Label }}</th>
                     <th v-if="numDims >= 2" class="text-left px-3 py-2">{{ v2Label }}</th>
                     <th class="text-left px-3 py-2">{{ priceLabel }} *</th>
-                    <th class="text-left px-3 py-2">Weight (oz)</th>
-                    <th class="text-center px-3 py-2">Dark?</th>
+                    <th class="text-left px-3 py-2">{{ t('productFormModal.step3.weightOzHeader') }}</th>
+                    <th class="text-center px-3 py-2">{{ t('productFormModal.step3.darkQuestion') }}</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-card-border">
@@ -1264,7 +1267,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
             </div>
 
             <div class="text-xs text-text-muted text-right">
-              {{ rows.filter(r => r.selected).length }} / {{ rows.length }} variants selected
+              {{ t('productFormModal.step3.variantsSelectedCount', { selected: rows.filter(r => r.selected).length, total: rows.length }) }}
             </div>
           </div>
 
@@ -1274,69 +1277,69 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
 
             <div class="grid grid-cols-2 gap-4">
               <div class="col-span-2">
-                <label class="text-sm text-text-secondary block mb-1">Product Name *</label>
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.productName') }}</label>
                 <input v-model="form.name" type="text" class="input" />
               </div>
               <div>
-                <label class="text-sm text-text-secondary block mb-1">Product Code (optional)</label>
-                <input v-model="form.sku" type="text" placeholder="e.g. G18000" class="input font-mono" />
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.productCode') }}</label>
+                <input v-model="form.sku" type="text" :placeholder="t('productFormModal.fields.productCodePlaceholder')" class="input font-mono" />
               </div>
               <div>
-                <label class="text-sm text-text-secondary block mb-1">Badge</label>
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.badge') }}</label>
                 <select v-model="form.badge" class="input">
-                  <option value="">None</option>
-                  <option value="popular">Popular</option>
-                  <option value="new">New</option>
-                  <option value="bestseller">Bestseller</option>
+                  <option value="">{{ t('productFormModal.fields.badgeNone') }}</option>
+                  <option value="popular">{{ t('productFormModal.fields.badgePopular') }}</option>
+                  <option value="new">{{ t('productFormModal.fields.badgeNew') }}</option>
+                  <option value="bestseller">{{ t('productFormModal.fields.badgeBestseller') }}</option>
                 </select>
               </div>
               <div>
                 <div class="flex items-center justify-between mb-1">
-                  <label class="text-sm text-text-secondary">Category</label>
-                  <button @click="catModal = true" class="text-xs text-accent hover:underline">Manage</button>
+                  <label class="text-sm text-text-secondary">{{ t('productFormModal.fields.category') }}</label>
+                  <button @click="catModal = true" class="text-xs text-accent hover:underline">{{ t('productFormModal.manage') }}</button>
                 </div>
                 <select v-model="form.category" class="input">
-                  <option value="">— None —</option>
+                  <option value="">{{ t('productFormModal.fields.noneOption') }}</option>
                   <option v-for="c in cats" :key="c.id" :value="c.id">{{ c.name }}</option>
                 </select>
               </div>
               <div>
-                <label class="text-sm text-text-secondary block mb-1">Subcategory (optional)</label>
-                <input v-model="form.subcategory" type="text" placeholder="e.g. T-Shirts, Sweatshirts" class="input" />
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.subcategory') }}</label>
+                <input v-model="form.subcategory" type="text" :placeholder="t('productFormModal.fields.subcategoryPlaceholder')" class="input" />
               </div>
               <div>
-                <label class="text-sm text-text-secondary block mb-1">Age (optional)</label>
-                <input v-model="form.age" type="text" placeholder="e.g. Adult, Youth, Kids" class="input" />
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.age') }}</label>
+                <input v-model="form.age" type="text" :placeholder="t('productFormModal.fields.agePlaceholder')" class="input" />
               </div>
               <div>
                 <div class="flex items-center justify-between mb-1">
-                  <label class="text-sm text-text-secondary">Brand</label>
-                  <button @click="brandModal = true" class="text-xs text-accent hover:underline">Manage</button>
+                  <label class="text-sm text-text-secondary">{{ t('productFormModal.fields.brand') }}</label>
+                  <button @click="brandModal = true" class="text-xs text-accent hover:underline">{{ t('productFormModal.manage') }}</button>
                 </div>
                 <select v-model="form.brand" class="input">
-                  <option value="">— None —</option>
+                  <option value="">{{ t('productFormModal.fields.noneOption') }}</option>
                   <option v-for="b in brands" :key="b.id" :value="b.id">{{ b.name }}</option>
                 </select>
               </div>
               <div v-if="role === 'superadmin'">
-                <label class="text-sm text-text-secondary block mb-1">Base Price ($)</label>
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.basePrice') }}</label>
                 <input v-model="form.base_price" type="number" step="0.01" min="0" class="input" />
               </div>
               <div class="col-span-2">
-                <label class="text-sm text-text-secondary block mb-1">Variant type labels</label>
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.variantTypeLabels') }}</label>
                 <div class="flex gap-3">
-                  <input v-model="dims[0].label" type="text" placeholder="Variation 1 (e.g. Size)"
+                  <input v-model="dims[0].label" type="text" :placeholder="t('productFormModal.fields.variant1Placeholder')"
                     class="flex-1 rounded-lg border border-card-border px-3 py-2 text-sm" />
-                  <input v-model="dims[1].label" type="text" placeholder="Variation 2 (e.g. Color)"
+                  <input v-model="dims[1].label" type="text" :placeholder="t('productFormModal.fields.variant2Placeholder')"
                     class="flex-1 rounded-lg border border-card-border px-3 py-2 text-sm" />
                 </div>
               </div>
               <div class="col-span-2">
-                <label class="text-sm text-text-secondary block mb-1">Description</label>
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.description') }}</label>
                 <textarea v-model="form.description" rows="2" class="input resize-none" />
               </div>
               <div class="col-span-2">
-                <label class="text-sm text-text-secondary block mb-1">Product Image</label>
+                <label class="text-sm text-text-secondary block mb-1">{{ t('productFormModal.fields.productImage') }}</label>
                 <div v-if="imagePreview" class="relative inline-block mb-2">
                   <img :src="imagePreview" alt="preview" class="h-24 w-24 object-cover rounded-lg border border-card-border" />
                   <button @click="removeImage"
@@ -1344,7 +1347,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                 </div>
                 <label class="flex cursor-pointer">
                   <div class="flex-1 rounded-lg border border-dashed border-card-border px-3 py-2.5 text-sm text-text-muted hover:border-accent hover:text-accent transition text-center">
-                    {{ imageFile ? imageFile.name : (imagePreview ? 'Change image…' : 'Click to upload image') }}
+                    {{ imageFile ? imageFile.name : (imagePreview ? t('productFormModal.fields.changeImage') : t('productFormModal.fields.clickToUpload')) }}
                   </div>
                   <input type="file" accept="image/*" class="hidden" @change="onImageChange" />
                 </label>
@@ -1352,17 +1355,17 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
               <div class="col-span-2 flex gap-6">
                 <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
                   <input type="checkbox" v-model="form.is_active" class="accent-accent" />
-                  Active
+                  {{ t('productFormModal.fields.active') }}
                 </label>
                 <label v-if="role !== 'superadmin'" class="flex items-center gap-2 text-sm cursor-pointer select-none"
-                  title="If checked, height compounds with quantity in shipping box calculations. Uncheck for rigid/flat items (e.g. canvas) where extra quantity doesn't add height.">
+                  :title="t('productFormModal.fields.stackableTooltip')">
                   <input type="checkbox" v-model="form.is_stackable" class="accent-accent" />
-                  Stackable
+                  {{ t('productFormModal.fields.stackable') }}
                 </label>
                 <label v-if="role !== 'superadmin'" class="flex items-center gap-2 text-sm cursor-pointer select-none"
-                  title="Orders made entirely of Media-Mail-eligible products, under your configured weight limit (Shipping Settings → Shipping Options), auto-select USPS Media Mail.">
+                  :title="t('productFormModal.fields.mediaMailTooltip')">
                   <input type="checkbox" v-model="form.is_media_mail_eligible" class="accent-accent" />
-                  Media Mail Eligible
+                  {{ t('productFormModal.fields.mediaMailEligible') }}
                 </label>
               </div>
             </div>
@@ -1375,30 +1378,30 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
             <!-- Bulk action bar (PC only) — appears when rows are selected -->
             <template v-if="role !== 'superadmin' && selectedCount > 0">
               <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 bg-sidebar-bg rounded-xl border border-card-border">
-                <span class="text-xs font-medium text-text-secondary shrink-0">{{ selectedCount }} selected:</span>
+                <span class="text-xs font-medium text-text-secondary shrink-0">{{ t('productFormModal.variantsTab.selectedCount', { count: selectedCount }) }}</span>
 
                 <div class="flex items-center gap-1.5">
-                  <span class="text-xs text-text-muted">Price $</span>
+                  <span class="text-xs text-text-muted">{{ t('productFormModal.step3.priceDollar') }}</span>
                   <input v-model="bulkEditPrice" type="number" step="0.01" min="0" placeholder="0.00"
                     class="w-20 rounded-lg border border-card-border px-2 py-1 text-sm bg-white" />
                   <button @click="applyBulkPrice" :disabled="!bulkEditPrice"
-                    class="text-xs text-accent hover:underline disabled:opacity-40">Set</button>
+                    class="text-xs text-accent hover:underline disabled:opacity-40">{{ t('productFormModal.variantsTab.set') }}</button>
                 </div>
 
                 <div class="flex items-center gap-1.5">
-                  <span class="text-xs text-text-muted">Weight oz</span>
+                  <span class="text-xs text-text-muted">{{ t('productFormModal.step3.weightOz') }}</span>
                   <input v-model="bulkEditWeight" type="number" step="0.01" min="0" placeholder="0"
                     class="w-16 rounded-lg border border-card-border px-2 py-1 text-sm bg-white" />
                   <button @click="applyBulkWeight" :disabled="!bulkEditWeight"
-                    class="text-xs text-accent hover:underline disabled:opacity-40">Set</button>
+                    class="text-xs text-accent hover:underline disabled:opacity-40">{{ t('productFormModal.variantsTab.set') }}</button>
                 </div>
 
                 <div class="flex items-center gap-1.5">
-                  <span class="text-xs text-text-muted">Visibility:</span>
+                  <span class="text-xs text-text-muted">{{ t('productFormModal.variantsTab.visibility') }}</span>
                   <button @click="applyBulkActive(true)"
-                    class="text-xs px-2 py-0.5 rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 transition">Show</button>
+                    class="text-xs px-2 py-0.5 rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 transition">{{ t('productFormModal.variantsTab.show') }}</button>
                   <button @click="applyBulkActive(false)"
-                    class="text-xs px-2 py-0.5 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 transition">Hide</button>
+                    class="text-xs px-2 py-0.5 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 transition">{{ t('productFormModal.variantsTab.hide') }}</button>
                 </div>
               </div>
             </template>
@@ -1407,8 +1410,8 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                  Clicking a color chip moves it to the other card. -->
             <div v-if="uniqueColors.length" class="rounded-xl border border-card-border overflow-hidden">
               <div class="px-4 py-2 bg-sidebar-bg border-b border-card-border flex items-center justify-between">
-                <span class="text-xs font-semibold text-text-muted uppercase tracking-wide">Color Settings — Dark / Light</span>
-                <span class="text-xs text-text-muted">Click a color to move it</span>
+                <span class="text-xs font-semibold text-text-muted uppercase tracking-wide">{{ t('productFormModal.variantsTab.colorSettingsHeader') }}</span>
+                <span class="text-xs text-text-muted">{{ t('productFormModal.variantsTab.clickToMove') }}</span>
               </div>
               <div class="grid grid-cols-2 divide-x divide-card-border">
 
@@ -1416,14 +1419,14 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                 <div class="p-3 space-y-2">
                   <div class="flex items-center gap-2">
                     <span class="w-3 h-3 rounded-full bg-gray-800 border border-gray-600 shrink-0"></span>
-                    <span class="text-xs font-semibold text-text-secondary">Dark Colors</span>
+                    <span class="text-xs font-semibold text-text-secondary">{{ t('productFormModal.variantsTab.darkColors') }}</span>
                     <span class="ml-auto text-xs text-text-muted tabular-nums">{{ uniqueColors.filter(c => c.is_dark).length }}</span>
                   </div>
                   <div class="flex flex-wrap gap-1.5 min-h-[32px]">
                     <button v-for="c in uniqueColors.filter(c => c.is_dark)" :key="c.name"
                       type="button"
                       @click="setColorDark(c.name, false)"
-                      title="Move to Light Colors"
+                      :title="t('productFormModal.variantsTab.moveToLight')"
                       class="group flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-full border border-card-border bg-white hover:border-orange-300 hover:bg-orange-50 transition-colors text-xs cursor-pointer">
                       <span class="w-3 h-3 rounded-full border border-gray-300 shrink-0"
                         :style="c.hex ? `background-color:${c.hex}` : 'background:#9ca3af'"></span>
@@ -1431,7 +1434,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                       <span class="text-gray-300 group-hover:text-orange-400 transition-colors text-[9px] leading-none">→</span>
                     </button>
                     <span v-if="!uniqueColors.filter(c => c.is_dark).length"
-                      class="text-xs text-text-muted italic self-center">None assigned</span>
+                      class="text-xs text-text-muted italic self-center">{{ t('productFormModal.variantsTab.noneAssigned') }}</span>
                   </div>
                 </div>
 
@@ -1439,14 +1442,14 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                 <div class="p-3 space-y-2">
                   <div class="flex items-center gap-2">
                     <span class="w-3 h-3 rounded-full bg-white border border-gray-300 shrink-0"></span>
-                    <span class="text-xs font-semibold text-text-secondary">Light Colors</span>
+                    <span class="text-xs font-semibold text-text-secondary">{{ t('productFormModal.variantsTab.lightColors') }}</span>
                     <span class="ml-auto text-xs text-text-muted tabular-nums">{{ uniqueColors.filter(c => !c.is_dark).length }}</span>
                   </div>
                   <div class="flex flex-wrap gap-1.5 min-h-[32px]">
                     <button v-for="c in uniqueColors.filter(c => !c.is_dark)" :key="c.name"
                       type="button"
                       @click="setColorDark(c.name, true)"
-                      title="Move to Dark Colors"
+                      :title="t('productFormModal.variantsTab.moveToDark')"
                       class="group flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-full border border-card-border bg-white hover:border-blue-300 hover:bg-blue-50 transition-colors text-xs cursor-pointer">
                       <span class="text-gray-300 group-hover:text-blue-400 transition-colors text-[9px] leading-none">←</span>
                       <span class="w-3 h-3 rounded-full border border-gray-300 shrink-0"
@@ -1454,7 +1457,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                       <span class="text-text-primary">{{ c.name }}</span>
                     </button>
                     <span v-if="!uniqueColors.filter(c => !c.is_dark).length"
-                      class="text-xs text-text-muted italic self-center">None assigned</span>
+                      class="text-xs text-text-muted italic self-center">{{ t('productFormModal.variantsTab.noneAssigned') }}</span>
                   </div>
                 </div>
 
@@ -1464,10 +1467,10 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
             <!-- Package Dimensions — per size, shared across colors -->
             <div v-if="role !== 'superadmin' && sizeDimsList.length" class="rounded-xl border border-card-border overflow-hidden">
               <div class="px-4 py-2 bg-sidebar-bg border-b border-card-border flex items-center justify-between">
-                <span class="text-xs font-semibold text-text-muted uppercase tracking-wide">Package Dimensions (inches, per {{ v1Label }})</span>
+                <span class="text-xs font-semibold text-text-muted uppercase tracking-wide">{{ t('productFormModal.variantsTab.packageDimensionsHeader', { label: v1Label }) }}</span>
                 <button @click="saveAllSizeDims" :disabled="sizeDimsSaving"
                   class="btn-primary text-xs py-1 px-3 disabled:opacity-50">
-                  {{ sizeDimsSaving ? 'Saving…' : 'Save' }}
+                  {{ sizeDimsSaving ? t('common.saving') : t('common.save') }}
                 </button>
               </div>
               <div v-if="sizeDimsErr" class="px-4 py-2 text-xs text-red-600">{{ sizeDimsErr }}</div>
@@ -1477,9 +1480,9 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                     <th class="text-left px-3 py-2">{{ v1Label }}</th>
                     <th class="text-center px-2 py-2">L"</th>
                     <th class="text-center px-2 py-2">W"</th>
-                    <th class="text-center px-2 py-2">H" (1 unit)</th>
+                    <th class="text-center px-2 py-2">{{ t('productFormModal.variantsTab.heightHeader') }}</th>
                     <th class="text-center px-2 py-2">+H"</th>
-                    <th class="text-center px-2 py-2">per items</th>
+                    <th class="text-center px-2 py-2">{{ t('productFormModal.variantsTab.perItemsHeader') }}</th>
                     <th class="px-3 py-2"></th>
                   </tr>
                 </thead>
@@ -1509,7 +1512,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                       </td>
                       <td class="px-3 py-1.5 text-right">
                         <button @click="toggleSizeDimsRules(row)" class="text-xs text-accent hover:underline">
-                          {{ sizeDimsEditRow === row.size ? 'Hide rules' : 'Qty rules' }}
+                          {{ sizeDimsEditRow === row.size ? t('productFormModal.variantsTab.hideRules') : t('productFormModal.variantsTab.qtyRules') }}
                         </button>
                       </td>
                     </tr>
@@ -1517,34 +1520,34 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                     <tr v-if="sizeDimsEditRow === row.size" class="bg-blue-50/60">
                       <td colspan="7" class="px-4 py-3 space-y-2">
                         <div class="flex items-center justify-between">
-                          <span class="text-xs font-medium text-text-secondary">Qty-Based Dimension Rules — {{ row.size }}</span>
+                          <span class="text-xs font-medium text-text-secondary">{{ t('productFormModal.variantsTab.qtyRulesHeader', { size: row.size }) }}</span>
                           <button
                             @click="newRuleForm = newRuleForm ? null : { qty_min: 1, qty_max: '', length_in: '', width_in: '', height_in: '' }"
                             class="text-xs text-accent hover:underline">
-                            {{ newRuleForm ? 'Cancel' : '+ Add Rule' }}
+                            {{ newRuleForm ? t('common.cancel') : t('productFormModal.variantsTab.addRule') }}
                           </button>
                         </div>
 
                         <div v-if="row.id && dimRulesMap[row.id]?.length" class="flex flex-wrap gap-1.5">
                           <div v-for="rule in dimRulesMap[row.id]" :key="rule.id"
                             class="flex items-center gap-2 text-xs bg-white rounded-lg border border-blue-100 px-2.5 py-1">
-                            <span class="text-text-muted">qty {{ rule.qty_min }}–{{ rule.qty_max ?? '∞' }}:</span>
+                            <span class="text-text-muted">{{ t('productFormModal.variantsTab.qtyRange', { min: rule.qty_min, max: rule.qty_max ?? '∞' }) }}</span>
                             <span class="font-medium">{{ rule.length_in }}×{{ rule.width_in }}×{{ rule.height_in }}"</span>
                             <button @click="deleteDimRule(row.id, rule.id)" class="text-red-400 hover:text-red-600 leading-none">✕</button>
                           </div>
                         </div>
                         <div v-else-if="!row.id || dimRulesMap[row.id] !== undefined"
-                          class="text-xs text-text-muted">No quantity rules — formula will be used.</div>
-                        <div v-else class="text-xs text-text-muted animate-pulse">Loading…</div>
+                          class="text-xs text-text-muted">{{ t('productFormModal.variantsTab.noQtyRules') }}</div>
+                        <div v-else class="text-xs text-text-muted animate-pulse">{{ t('common.loading') }}</div>
 
                         <div v-if="newRuleForm" class="flex flex-wrap gap-2 items-end p-2 bg-white rounded-lg border border-card-border">
                           <div>
-                            <label class="text-[10px] text-text-muted block mb-0.5">Qty min</label>
+                            <label class="text-[10px] text-text-muted block mb-0.5">{{ t('productFormModal.variantsTab.qtyMin') }}</label>
                             <input v-model.number="newRuleForm.qty_min" type="number" min="1"
                               class="w-14 rounded border border-card-border px-2 py-1 text-sm" />
                           </div>
                           <div>
-                            <label class="text-[10px] text-text-muted block mb-0.5">Qty max (blank=∞)</label>
+                            <label class="text-[10px] text-text-muted block mb-0.5">{{ t('productFormModal.variantsTab.qtyMaxPlaceholder') }}</label>
                             <input v-model.number="newRuleForm.qty_max" type="number" min="1" placeholder="∞"
                               class="w-20 rounded border border-card-border px-2 py-1 text-sm" />
                           </div>
@@ -1565,7 +1568,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                           </div>
                           <button @click="addDimRule(row)" :disabled="savingRule"
                             class="btn-primary text-xs py-1 px-3 disabled:opacity-50">
-                            {{ savingRule ? '…' : 'Add' }}
+                            {{ savingRule ? '…' : t('common.add') }}
                           </button>
                         </div>
                       </td>
@@ -1582,12 +1585,12 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                   viewBox="0 0 20 20" fill="currentColor">
                   <path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd"/>
                 </svg>
-                <input v-model="varSearch" type="text" placeholder="Filter by size or color…"
+                <input v-model="varSearch" type="text" :placeholder="t('productFormModal.variantsTab.filterPlaceholder')"
                   class="w-full rounded-lg border border-card-border pl-8 pr-3 py-1.5 text-sm" />
               </div>
               <button v-if="varSearch" @click="varSearch = ''"
                 class="text-xs text-text-muted hover:text-text-primary px-2 py-1.5 rounded-lg border border-card-border">
-                Clear
+                {{ t('productFormModal.variantsTab.clear') }}
               </button>
               <span v-if="varSearch" class="text-xs text-text-muted shrink-0">
                 {{ sortedVariants.length }} / {{ existingVariants.length }}
@@ -1609,9 +1612,9 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                       </th>
                       <th class="text-left px-3 py-2">{{ v1Label }}</th>
                       <th class="text-left px-3 py-2">{{ v2Label }}</th>
-                      <th class="text-right px-3 py-2">Price</th>
-                      <th class="text-right px-3 py-2">Weight</th>
-                      <th class="text-center px-3 py-2">Dark</th>
+                      <th class="text-right px-3 py-2">{{ t('productFormModal.variantsTab.priceHeader') }}</th>
+                      <th class="text-right px-3 py-2">{{ t('productFormModal.variantsTab.weightHeader') }}</th>
+                      <th class="text-center px-3 py-2">{{ t('productFormModal.variantsTab.darkHeader') }}</th>
                       <th class="px-3 py-2"></th>
                     </tr>
                   </thead>
@@ -1633,7 +1636,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                         <td class="px-3 py-2 text-right text-text-secondary">
                           {{ v.weight_oz ? v.weight_oz + ' oz' : '—' }}
                         </td>
-                        <td class="px-3 py-2 text-center text-xs" :class="v.color ? (v.is_dark ? 'text-text-primary' : 'text-text-muted') : 'text-text-muted'">{{ v.color ? (v.is_dark ? 'Dark' : 'Light') : '—' }}</td>
+                        <td class="px-3 py-2 text-center text-xs" :class="v.color ? (v.is_dark ? 'text-text-primary' : 'text-text-muted') : 'text-text-muted'">{{ v.color ? (v.is_dark ? t('productFormModal.variantsTab.darkHeader') : t('productFormModal.variantsTab.light')) : '—' }}</td>
                         <td class="px-3 py-2">
                           <div class="flex gap-2 justify-end items-center">
                             <button v-if="role !== 'superadmin'" @click="toggleActive(v)"
@@ -1642,8 +1645,8 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                               <span class="pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow transition duration-200 ease-in-out"
                                 :class="v.is_active ? 'translate-x-4' : 'translate-x-0'" />
                             </button>
-                            <button @click="startEditV(v)" class="text-xs text-accent hover:underline">Edit</button>
-                            <button @click="deleteV(v)" class="text-xs text-red-500 hover:text-red-700">Remove</button>
+                            <button @click="startEditV(v)" class="text-xs text-accent hover:underline">{{ t('common.edit') }}</button>
+                            <button @click="deleteV(v)" class="text-xs text-red-500 hover:text-red-700">{{ t('common.remove') }}</button>
                           </div>
                         </td>
                       </tr>
@@ -1661,13 +1664,13 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                             class="w-20 rounded border border-card-border px-2 py-1 text-sm" />
                         </td>
                         <td class="px-3 py-1.5 text-center text-xs" :class="v.color ? (v.is_dark ? 'text-text-primary' : 'text-text-muted') : 'text-text-muted'">
-                          {{ v.color ? (v.is_dark ? 'Dark' : 'Light') : '—' }}
+                          {{ v.color ? (v.is_dark ? t('productFormModal.variantsTab.darkHeader') : t('productFormModal.variantsTab.light')) : '—' }}
                         </td>
                         <td class="px-3 py-1.5">
                           <div class="flex gap-2 justify-end">
                             <button @click="saveEditV(v)"
-                              class="text-xs text-emerald-600 hover:underline">Save</button>
-                            <button @click="cancelEditV" class="text-xs text-text-muted hover:text-text-primary">Cancel</button>
+                              class="text-xs text-emerald-600 hover:underline">{{ t('common.save') }}</button>
+                            <button @click="cancelEditV" class="text-xs text-text-muted hover:text-text-primary">{{ t('common.cancel') }}</button>
                           </div>
                         </td>
                       </tr>
@@ -1675,7 +1678,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                   </tbody>
                 </table>
               </div>
-              <div v-else-if="!varLoad" class="text-sm text-center text-text-muted py-8">No variants yet.</div>
+              <div v-else-if="!varLoad" class="text-sm text-center text-text-muted py-8">{{ t('productFormModal.variantsTab.noVariantsYet') }}</div>
 
               <!-- Add variant section -->
               <div class="mt-3 space-y-2">
@@ -1683,34 +1686,31 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                 <template v-if="!addVMode">
                   <div v-if="showAddMenu" class="p-3 rounded-xl border border-card-border space-y-2">
                     <div class="text-xs text-text-muted">
-                      Adding a <strong>{{ v2Label }}</strong> creates one variant per existing {{ v1Label }}.
-                      Adding a <strong>{{ v1Label }}</strong> creates one variant per existing {{ v2Label }}.
+                      {{ t('productFormModal.variantsTab.addingHelpText', { v1: v1Label, v2: v2Label }) }}
                     </div>
                     <div class="flex gap-2">
                       <button @click="selectAddMode('v2')" class="flex-1 btn-secondary text-sm py-2">
-                        + New {{ v2Label }}
+                        {{ t('productFormModal.variantsTab.newOption', { label: v2Label }) }}
                       </button>
                       <button @click="selectAddMode('v1')" class="flex-1 btn-secondary text-sm py-2">
-                        + New {{ v1Label }}
+                        {{ t('productFormModal.variantsTab.newOption', { label: v1Label }) }}
                       </button>
                       <button @click="showAddMenu = false"
-                        class="text-xs text-text-muted hover:text-text-primary px-3">Cancel</button>
+                        class="text-xs text-text-muted hover:text-text-primary px-3">{{ t('common.cancel') }}</button>
                     </div>
                   </div>
-                  <button v-else @click="startAddV" class="btn-secondary text-sm w-full">+ Add Variant</button>
+                  <button v-else @click="startAddV" class="btn-secondary text-sm w-full">{{ t('productFormModal.variantsTab.addVariantBtn') }}</button>
                 </template>
 
                 <!-- Step 2: add form -->
                 <div v-if="addVMode && newVData" class="p-4 rounded-xl border border-card-border space-y-3">
                   <div class="text-xs font-medium text-text-secondary">
-                    Add New {{ addVMode === 'v2' ? v2Label : v1Label }}
+                    {{ t('productFormModal.variantsTab.addNewLabel', { label: addVMode === 'v2' ? v2Label : v1Label }) }}
                     <span class="text-text-muted font-normal ml-1">
-                      — will create
-                      {{ addVMode === 'v2'
+                      {{ t('productFormModal.variantsTab.willCreateCount', { count: addVMode === 'v2'
                         ? ([...new Set(localVariants.map(v => v.size))].length || 1)
                         : ([...new Set(localVariants.map(v => v.color))].length || 1)
-                      }}
-                      variant(s)
+                      }) }}
                     </span>
                   </div>
                   <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -1721,25 +1721,25 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                         class="w-full rounded-lg border border-card-border px-2 py-1.5 text-sm" autofocus />
                     </div>
                     <div>
-                      <label class="text-sm text-text-muted block mb-1">Price ($) *</label>
+                      <label class="text-sm text-text-muted block mb-1">{{ t('productFormModal.variantsTab.priceRequiredLabel') }}</label>
                       <input v-model="newVData.price" type="number" step="0.01" min="0"
                         class="w-full rounded-lg border border-card-border px-2 py-1.5 text-sm" />
                     </div>
                     <div>
-                      <label class="text-sm text-text-muted block mb-1">Weight (oz)</label>
+                      <label class="text-sm text-text-muted block mb-1">{{ t('productFormModal.step3.weightOzHeader') }}</label>
                       <input v-model="newVData.weight" type="number" step="0.01" min="0"
                         class="w-full rounded-lg border border-card-border px-2 py-1.5 text-sm" />
                     </div>
                   </div>
                   <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
                     <input type="checkbox" v-model="newVData.is_dark" class="accent-accent" />
-                    <span class="text-xs text-text-secondary">Dark garment</span>
+                    <span class="text-xs text-text-secondary">{{ t('productFormModal.variantsTab.darkGarment') }}</span>
                   </label>
                   <div class="flex gap-2">
-                    <button @click="cancelAddV" class="btn-secondary text-xs flex-1">Cancel</button>
+                    <button @click="cancelAddV" class="btn-secondary text-xs flex-1">{{ t('common.cancel') }}</button>
                     <button @click="submitNewV" :disabled="addingV || !newVData.price || !newVData.value"
                       class="btn-primary text-xs flex-1 disabled:opacity-50">
-                      {{ addingV ? 'Adding…' : `Add ${addVMode === 'v2' ? v2Label : v1Label}` }}
+                      {{ addingV ? t('productFormModal.variantsTab.adding') : t('productFormModal.variantsTab.addLabel', { label: addVMode === 'v2' ? v2Label : v1Label }) }}
                     </button>
                   </div>
                 </div>
@@ -1756,7 +1756,7 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
               <div v-for="area in printAreas" :key="area.id"
                 class="flex flex-col items-center gap-1.5 rounded-xl border border-card-border bg-sidebar-bg p-2 w-24 relative group">
                 <!-- Icon preview / upload trigger -->
-                <label class="relative cursor-pointer w-16 h-16 shrink-0" :title="area.icon ? 'Change icon' : 'Upload icon'">
+                <label class="relative cursor-pointer w-16 h-16 shrink-0" :title="area.icon ? t('productFormModal.printAreas.changeIcon') : t('productFormModal.printAreas.uploadIcon')">
                   <img v-if="area.icon" :src="area.icon" :alt="area.name"
                     class="w-16 h-16 object-contain rounded-lg" />
                   <div v-else
@@ -1777,31 +1777,31 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                 </label>
                 <span class="text-xs font-semibold text-text-primary text-center leading-tight w-full truncate px-0.5">{{ area.name }}</span>
                 <button v-if="area.size_from" type="button" @click="detachSizes(area)"
-                  :title="'Uses the sizes of ' + areaById(area.size_from)?.name + ' — click to give it its own sizes'"
+                  :title="t('productFormModal.printAreas.sameSizesTooltip', { name: areaById(area.size_from)?.name })"
                   class="text-[10px] leading-none rounded-full px-2 py-1 border border-card-border text-text-secondary hover:border-accent hover:text-accent transition truncate max-w-full">
                   = {{ areaById(area.size_from)?.name }}
                 </button>
                 <button v-else type="button" @click="toggleSizeMode(area)"
-                  :title="isBox(area) ? 'Sized by width and height — click to use one max dimension' : 'Sized by one max dimension — click to use width and height'"
+                  :title="isBox(area) ? t('productFormModal.printAreas.sizedByWH') : t('productFormModal.printAreas.sizedByMaxDim')"
                   class="text-[10px] leading-none rounded-full px-2 py-1 border border-card-border text-text-secondary hover:border-accent hover:text-accent transition">
-                  {{ isBox(area) ? 'W × H' : 'Max dim' }}
+                  {{ isBox(area) ? t('productFormModal.printAreas.whLabel') : t('productFormModal.printAreas.maxDimLabel') }}
                 </button>
-                <button @click="removePrintArea(area)" title="Remove this print area"
+                <button @click="removePrintArea(area)" :title="t('productFormModal.printAreas.removeTooltip')"
                   class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-500 text-white text-xs font-bold flex items-center justify-center opacity-70 hover:opacity-100 transition-opacity shadow">✕</button>
               </div>
             </div>
-            <div v-else class="text-sm text-text-muted text-center py-4">No print areas defined yet.</div>
+            <div v-else class="text-sm text-text-muted text-center py-4">{{ t('productFormModal.printAreas.noAreasYet') }}</div>
 
             <!-- Size × Print Area dimension grid -->
             <template v-if="printAreas.length && productSizes.length">
               <div class="flex items-center justify-between">
                 <div class="text-xs font-medium text-text-secondary">
-                  Print size per garment size (inches)
-                  <span class="block font-normal text-text-muted">Max dim: the design's longer side. W × H: the design grows until it reaches the width or the height.</span>
+                  {{ t('productFormModal.printAreas.printSizeHeader') }}
+                  <span class="block font-normal text-text-muted">{{ t('productFormModal.printAreas.printSizeSubtext') }}</span>
                 </div>
                 <button @click="saveDimSpecs" :disabled="dimsSaving"
                   class="btn-primary text-xs py-1 px-3 disabled:opacity-50">
-                  {{ dimsSaving ? 'Saving…' : 'Save' }}
+                  {{ dimsSaving ? t('common.saving') : t('common.save') }}
                 </button>
               </div>
               <div v-if="dimsErr" class="text-xs text-red-600">{{ dimsErr }}</div>
@@ -1809,12 +1809,12 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
                 <table class="text-sm w-full">
                   <thead class="bg-sidebar-bg text-xs text-text-secondary">
                     <tr>
-                      <th class="text-left px-3 py-2 sticky left-0 bg-sidebar-bg z-10 min-w-[56px]">Size</th>
+                      <th class="text-left px-3 py-2 sticky left-0 bg-sidebar-bg z-10 min-w-[56px]">{{ t('productFormModal.printAreas.sizeColumnHeader') }}</th>
                       <th v-for="area in gridAreas" :key="area.id"
                         :colspan="isBox(area) ? 2 : 1"
                         class="text-center px-2 py-2" :class="isBox(area) ? 'min-w-[150px]' : 'min-w-[72px]'">
                         {{ groupLabel(area) }}
-                        <span v-if="isBox(area)" class="block font-normal text-text-muted">width × height</span>
+                        <span v-if="isBox(area)" class="block font-normal text-text-muted">{{ t('productFormModal.printAreas.widthHeightSubtext') }}</span>
                       </th>
                     </tr>
                   </thead>
@@ -1848,23 +1848,23 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
 
             <!-- Add form -->
             <div v-if="newAreaForm" class="flex gap-2 items-center">
-              <input v-model="newAreaForm.name" type="text" placeholder="e.g. Front, Back, Left Sleeve"
+              <input v-model="newAreaForm.name" type="text" :placeholder="t('productFormModal.printAreas.namePlaceholder')"
                 class="flex-1 rounded-lg border border-card-border px-3 py-2 text-sm" autofocus
                 @keyup.enter="addPrintArea" @keyup.escape="newAreaForm = null" />
               <select v-if="gridAreas.length" v-model="newAreaForm.size_from"
                 class="rounded-lg border border-card-border px-2 py-2 text-sm text-text-secondary"
-                title="Optional: use the same sizes as another area (e.g. right sleeve = left sleeve)">
-                <option :value="null">Own sizes</option>
-                <option v-for="a in gridAreas" :key="a.id" :value="a.id">Same sizes as {{ a.name }}</option>
+                :title="t('productFormModal.printAreas.sameSizesOptionalTooltip')">
+                <option :value="null">{{ t('productFormModal.printAreas.ownSizes') }}</option>
+                <option v-for="a in gridAreas" :key="a.id" :value="a.id">{{ t('productFormModal.printAreas.sameSizesAsOption', { name: a.name }) }}</option>
               </select>
               <button @click="addPrintArea" :disabled="savingArea || !newAreaForm.name"
                 class="btn-primary text-sm px-4 disabled:opacity-50">
-                {{ savingArea ? '…' : 'Add' }}
+                {{ savingArea ? '…' : t('common.add') }}
               </button>
-              <button @click="newAreaForm = null" class="btn-secondary text-sm px-3">Cancel</button>
+              <button @click="newAreaForm = null" class="btn-secondary text-sm px-3">{{ t('common.cancel') }}</button>
             </div>
             <button v-else @click="newAreaForm = { name: '', size_from: null }"
-              class="btn-secondary text-sm w-full">+ Add Print Area</button>
+              class="btn-secondary text-sm w-full">{{ t('productFormModal.printAreas.addPrintArea') }}</button>
           </div>
 
         </div><!-- /body -->
@@ -1875,38 +1875,38 @@ const v2Label    = computed(() => dims.value[1].label || 'Var 2')
           <!-- Create mode -->
           <template v-if="mode === 'create'">
             <button @click="step > 1 ? step-- : emit('close')" class="btn-secondary flex-1 text-sm">
-              {{ step > 1 ? '← Back' : 'Cancel' }}
+              {{ step > 1 ? t('productFormModal.footer.back') : t('common.cancel') }}
             </button>
             <button v-if="step < 3"
               @click="step === 2 ? goStep3() : step++"
               :disabled="step === 1 && !form.name"
               class="btn-primary flex-1 text-sm disabled:opacity-50">
-              Next →
+              {{ t('productFormModal.footer.next') }}
             </button>
             <button v-else
               @click="saveCreate"
               :disabled="saving"
               class="btn-primary flex-1 text-sm disabled:opacity-50">
-              {{ saving ? 'Saving…' : 'Save Product' }}
+              {{ saving ? t('common.saving') : t('productFormModal.footer.saveProduct') }}
             </button>
           </template>
 
           <!-- Edit mode -->
           <template v-else>
-            <button @click="emit('close')" class="btn-secondary flex-1 text-sm">Close</button>
+            <button @click="emit('close')" class="btn-secondary flex-1 text-sm">{{ t('common.close') }}</button>
             <button v-if="editTab === 'info'"
               @click="saveInfo" :disabled="saving || !form.name"
               class="btn-primary flex-1 text-sm disabled:opacity-50">
-              {{ saving ? 'Saving…' : 'Save Changes' }}
+              {{ saving ? t('common.saving') : t('productFormModal.footer.saveChanges') }}
             </button>
             <template v-if="editTab === 'variants' && hasUnsavedVariants">
               <button @click="discardVariantChanges"
                 class="btn-secondary text-sm px-4 text-red-500 hover:text-red-600 border-red-200">
-                Discard
+                {{ t('productFormModal.footer.discard') }}
               </button>
               <button @click="saveAllVariants" :disabled="savingAllVariants"
                 class="btn-primary flex-1 text-sm disabled:opacity-50">
-                {{ savingAllVariants ? 'Saving…' : `Save Changes (${changedVariantIds.length})` }}
+                {{ savingAllVariants ? t('common.saving') : t('productFormModal.footer.saveChangesCount', { count: changedVariantIds.length }) }}
               </button>
             </template>
           </template>

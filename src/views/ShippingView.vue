@@ -1,8 +1,11 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { shippingApi, subUsersApi } from '@/api/endpoints'
 import { confirmDialog } from '@/composables/useConfirm'
 import { showToast } from '@/composables/useToast'
+
+const { t } = useI18n()
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
@@ -38,7 +41,7 @@ async function loadAll() {
     subUsers.value = suRes.data.results ?? suRes.data
     stores.value   = await fetchAllStores()
   } catch {
-    error.value = 'Failed to load data.'
+    error.value = t('shipping.failedToLoadData')
   } finally {
     loading.value = false
   }
@@ -64,11 +67,11 @@ async function submitAdd() {
   addError.value   = ''
   try {
     await shippingApi.createAccount(addForm.value)
-    showToast('Account added. Stores are being synced in the background.')
+    showToast(t('shipping.accountAddedSyncing'))
     addModal.value = false
     loadAll()
   } catch (e) {
-    addError.value = e?.response?.data?.detail ?? 'Failed to add account.'
+    addError.value = e?.response?.data?.detail ?? t('shipping.failedToAddAccount')
   } finally {
     addLoading.value = false
   }
@@ -101,13 +104,49 @@ async function submitEdit() {
     }
     if (!Object.keys(payload).length) { editModal.value = false; return }
     await shippingApi.updateAccount(editTarget.value.id, payload)
-    showToast('Account credentials updated.')
+    showToast(t('shipping.accountCredentialsUpdated'))
     editModal.value = false
     loadAll()
   } catch (e) {
-    editError.value = e?.response?.data?.detail ?? 'Update failed.'
+    editError.value = e?.response?.data?.detail ?? t('shipping.updateFailed')
   } finally {
     editLoading.value = false
+  }
+}
+
+// ── Tracking-only V2 key modal ────────────────────────────────────────────────
+// Separate from the account's own V1 write credentials above — this key is
+// only ever used to poll ShipStation's V2 tracking endpoint for the stuck-
+// shipment feature, generated from the same ShipStation account's API Keys
+// page (Select API Version → V2 API).
+
+const trackingKeyModal   = ref(false)
+const trackingKeyTarget  = ref(null)
+const trackingKeyForm    = ref({ tracking_v2_api_key: '' })
+const trackingKeyLoading = ref(false)
+const trackingKeyError   = ref('')
+
+function openTrackingKeyModal(acc) {
+  trackingKeyTarget.value = acc
+  trackingKeyForm.value   = { tracking_v2_api_key: '' }
+  trackingKeyError.value  = ''
+  trackingKeyModal.value  = true
+}
+
+async function submitTrackingKey() {
+  trackingKeyLoading.value = true
+  trackingKeyError.value   = ''
+  try {
+    await shippingApi.updateAccount(trackingKeyTarget.value.id, {
+      tracking_v2_api_key: trackingKeyForm.value.tracking_v2_api_key,
+    })
+    showToast(t('shipping.trackingKeySaved'))
+    trackingKeyModal.value = false
+    loadAll()
+  } catch (e) {
+    trackingKeyError.value = e?.response?.data?.detail ?? t('shipping.updateFailed')
+  } finally {
+    trackingKeyLoading.value = false
   }
 }
 
@@ -115,17 +154,17 @@ async function submitEdit() {
 
 async function deleteAccount(acc) {
   if (!(await confirmDialog({
-    title: `Delete "${acc.label}"?`,
-    message: 'This will remove all its stores.',
+    title: t('shipping.confirmDeleteAccountTitle', { label: acc.label }),
+    message: t('shipping.confirmDeleteAccountMessage'),
     danger: true,
   }))) return
   error.value = ''
   try {
     await shippingApi.deleteAccount(acc.id)
-    showToast('Account deleted.')
+    showToast(t('shipping.accountDeleted'))
     loadAll()
   } catch {
-    error.value = 'Delete failed.'
+    error.value = t('shipping.deleteFailed')
   }
 }
 
@@ -138,9 +177,9 @@ async function syncAccount(acc) {
   error.value     = ''
   try {
     await shippingApi.syncAccount(acc.id)
-    showToast('Store sync started. Refresh in a moment.')
+    showToast(t('shipping.storeSyncStarted'))
   } catch {
-    error.value = 'Sync failed.'
+    error.value = t('shipping.syncFailed')
   } finally {
     syncingId.value = null
   }
@@ -155,9 +194,9 @@ async function registerWebhooks(acc) {
   error.value        = ''
   try {
     await shippingApi.registerWebhooks(acc.id)
-    showToast('Webhooks registered with ShipStation. Order status updates will now arrive in real-time.')
+    showToast(t('shipping.webhooksRegistered'))
   } catch (e) {
-    error.value = e?.response?.data?.detail ?? 'Webhook registration failed. Make sure SITE_URL is set to a public URL in .env'
+    error.value = e?.response?.data?.detail ?? t('shipping.webhookRegistrationFailed')
   } finally {
     webhookRegId.value = null
   }
@@ -187,11 +226,11 @@ async function saveAssign() {
   error.value         = ''
   try {
     await shippingApi.assignStore(assignStore.value.id, assignSelected.value)
-    showToast('Store assignment saved.')
+    showToast(t('shipping.storeAssignmentSaved'))
     assignModal.value = false
     loadAll()
   } catch {
-    error.value = 'Failed to save assignment.'
+    error.value = t('shipping.failedToSaveAssignment')
   } finally {
     assignLoading.value = false
   }
@@ -206,9 +245,9 @@ async function syncStoreOrders(store) {
   error.value          = ''
   try {
     await shippingApi.syncStore(store.id)
-    showToast(`Order sync started for "${store.name}". Statuses will update in a moment.`)
+    showToast(t('shipping.orderSyncStarted', { name: store.name }))
   } catch {
-    error.value = 'Order sync failed.'
+    error.value = t('shipping.orderSyncFailed')
   } finally {
     syncingStoreId.value = null
   }
@@ -234,7 +273,7 @@ async function saveSender(store) {
     if (idx !== -1) stores.value[idx] = data
     editingSenderStoreId.value = null
   } catch {
-    error.value = 'Failed to save sender name.'
+    error.value = t('shipping.failedToSaveSenderName')
   } finally {
     senderSaving.value = false
   }
@@ -251,9 +290,9 @@ async function syncStoreShipFrom(store) {
     const { data } = await shippingApi.syncStoreShipFrom(store.id)
     const idx = stores.value.findIndex(s => s.id === store.id)
     if (idx !== -1) stores.value[idx] = data
-    showToast(`Ship-from address synced for "${store.name}".`)
+    showToast(t('shipping.shipFromAddressSynced', { name: store.name }))
   } catch (e) {
-    error.value = e?.response?.data?.detail ?? 'Failed to sync ship-from address.'
+    error.value = e?.response?.data?.detail ?? t('shipping.failedToSyncShipFromAddress')
   } finally {
     syncingShipFromId.value = null
   }
@@ -287,16 +326,15 @@ function accountStores(accountId) {
 
 <template>
   <div class="space-y-6">
-    <div class="flex items-center justify-between">
-      <h1 class="text-2xl font-bold">ShipStation Integration</h1>
+    <div class="flex items-center justify-end">
       <div class="flex items-center gap-2">
         <select v-model="subUserFilter"
           class="rounded-lg border border-card-border px-3 py-2 text-sm bg-white text-text-primary">
-          <option value="">All Sub-Users</option>
-          <option value="unassigned">Unassigned</option>
+          <option value="">{{ t('shipping.allCustomers') }}</option>
+          <option value="unassigned">{{ t('shipping.unassigned') }}</option>
           <option v-for="su in subUsers" :key="su.id" :value="su.id">{{ su.full_name || su.email }}</option>
         </select>
-        <button @click="openAddModal" class="btn-primary text-sm">+ Add Account</button>
+        <button @click="openAddModal" class="btn-primary text-sm">{{ t('shipping.addAccount') }}</button>
       </div>
     </div>
 
@@ -311,9 +349,9 @@ function accountStores(accountId) {
     <div v-else-if="!accounts.length"
       class="card p-12 text-center text-text-secondary">
       <div class="text-4xl mb-3">🔌</div>
-      <div class="font-semibold">No ShipStation accounts connected</div>
-      <div class="text-sm mt-1">Add your API key to start syncing orders automatically.</div>
-      <button @click="openAddModal" class="btn-primary mt-4 text-sm">Connect ShipStation</button>
+      <div class="font-semibold">{{ t('shipping.noAccountsConnected') }}</div>
+      <div class="text-sm mt-1">{{ t('shipping.addApiKeyHint') }}</div>
+      <button @click="openAddModal" class="btn-primary mt-4 text-sm">{{ t('shipping.connectShipStationButton') }}</button>
     </div>
 
     <!-- Account cards -->
@@ -324,29 +362,38 @@ function accountStores(accountId) {
           <div>
             <div class="font-semibold">{{ acc.label }}</div>
             <div class="text-xs text-text-secondary mt-0.5">
-              API {{ acc.api_version }} ·
+              {{ t('shipping.apiVersionLabel', { version: acc.api_version }) }}
               <span :class="acc.is_active ? 'text-emerald-600' : 'text-red-500'">
-                {{ acc.is_active ? 'Active' : 'Inactive' }}
+                {{ acc.is_active ? t('shipping.active') : t('shipping.inactive') }}
+              </span>
+              · {{ t('shipping.trackingKeyLabel') }}
+              <span :class="acc.tracking_v2_configured ? 'text-emerald-600' : 'text-text-muted italic'">
+                {{ acc.tracking_v2_configured ? t('shipping.trackingKeyConfigured') : t('shipping.trackingKeyNotSet') }}
               </span>
             </div>
           </div>
           <div class="flex gap-2">
             <button @click="registerWebhooks(acc)" :disabled="webhookRegId === acc.id"
               class="btn-secondary text-xs py-1.5 px-3"
-              title="Register real-time order status webhooks with ShipStation (requires public SITE_URL)">
-              {{ webhookRegId === acc.id ? '…' : '⚡ Webhooks' }}
+              :title="t('shipping.webhooksTooltip')">
+              {{ webhookRegId === acc.id ? '…' : t('shipping.webhooksButton') }}
             </button>
             <button @click="syncAccount(acc)" :disabled="syncingId === acc.id"
               class="btn-secondary text-xs py-1.5 px-3">
-              {{ syncingId === acc.id ? 'Syncing…' : '↻ Sync Stores' }}
+              {{ syncingId === acc.id ? t('shipping.syncingEllipsis') : t('shipping.syncStoresButton') }}
+            </button>
+            <button @click="openTrackingKeyModal(acc)"
+              class="btn-secondary text-xs py-1.5 px-3"
+              :title="t('shipping.trackingKeyTooltip')">
+              {{ t('shipping.trackingKeyButton') }}
             </button>
             <button @click="openEditModal(acc)"
               class="btn-secondary text-xs py-1.5 px-3">
-              Edit Credentials
+              {{ t('shipping.editCredentialsButton') }}
             </button>
             <button @click="deleteAccount(acc)"
               class="btn-secondary text-xs py-1.5 px-3 text-red-600 hover:bg-red-50">
-              Delete
+              {{ t('common.delete') }}
             </button>
           </div>
         </div>
@@ -354,10 +401,10 @@ function accountStores(accountId) {
         <!-- Stores under this account -->
         <div class="p-4">
           <div class="text-xs font-medium text-text-secondary mb-3">
-            Stores ({{ accountStores(acc.id).length }})
+            {{ t('shipping.storesCount', { count: accountStores(acc.id).length }) }}
           </div>
           <div v-if="!accountStores(acc.id).length" class="text-sm text-text-muted">
-            {{ subUserFilter ? 'No stores match this filter.' : 'No stores yet. Click "Sync Stores" to fetch from ShipStation.' }}
+            {{ subUserFilter ? t('shipping.noStoresMatchFilter') : t('shipping.noStoresYet') }}
           </div>
           <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div v-for="store in accountStores(acc.id)" :key="store.id"
@@ -368,38 +415,38 @@ function accountStores(accountId) {
                   <div class="font-medium text-sm">{{ store.name }}</div>
                   <div class="text-xs text-text-secondary">
                     {{ store.marketplace }} ·
-                    {{ store.assigned_sub_user_ids?.length ?? 0 }} sub-user(s) assigned
+                    {{ t('shipping.subUsersAssignedCount', { count: store.assigned_sub_user_ids?.length ?? 0 }) }}
                   </div>
                 </div>
                 <div class="flex gap-1.5 shrink-0 ml-2">
                   <button @click="syncStoreOrders(store)" :disabled="syncingStoreId === store.id"
                     class="btn-secondary text-xs py-1 px-2.5 disabled:opacity-50"
-                    title="Re-fetch orders from ShipStation and update statuses">
-                    {{ syncingStoreId === store.id ? '…' : '↻ Sync' }}
+                    :title="t('shipping.syncOrdersTooltip')">
+                    {{ syncingStoreId === store.id ? '…' : t('shipping.syncButton') }}
                   </button>
                   <button @click="openAssign(store)"
                     class="btn-secondary text-xs py-1 px-3">
-                    Assign
+                    {{ t('shipping.assignButton') }}
                   </button>
                 </div>
               </div>
               <!-- Sender name (inline edit) -->
               <div v-if="editingSenderStoreId === store.id" class="flex gap-2 items-end pt-1">
                 <div class="flex-1">
-                  <label class="text-[10px] text-text-muted block mb-0.5">Sender Name on Label</label>
+                  <label class="text-[10px] text-text-muted block mb-0.5">{{ t('shipping.senderNameLabel') }}</label>
                   <input v-model="senderForm.ship_from_name" type="text"
-                    placeholder="e.g. MyStore Brand"
+                    :placeholder="t('shipping.senderNamePlaceholder')"
                     class="w-full rounded border border-card-border px-2 py-1 text-xs" />
                 </div>
                 <div class="flex-1">
-                  <label class="text-[10px] text-text-muted block mb-0.5">Company (optional)</label>
+                  <label class="text-[10px] text-text-muted block mb-0.5">{{ t('shipping.companyOptionalLabel') }}</label>
                   <input v-model="senderForm.ship_from_company" type="text"
-                    placeholder="LLC / Inc."
+                    :placeholder="t('shipping.companyPlaceholder')"
                     class="w-full rounded border border-card-border px-2 py-1 text-xs" />
                 </div>
                 <button @click="saveSender(store)" :disabled="senderSaving"
                   class="btn-primary text-xs py-1 px-3 shrink-0 disabled:opacity-50">
-                  {{ senderSaving ? '…' : 'Save' }}
+                  {{ senderSaving ? '…' : t('common.save') }}
                 </button>
                 <button @click="editingSenderStoreId = null"
                   class="text-xs text-text-muted hover:text-text-primary px-1">✕</button>
@@ -408,28 +455,28 @@ function accountStores(accountId) {
                 <span v-if="store.ship_from_name" class="font-medium text-text-primary">
                   "{{ store.ship_from_name }}"
                 </span>
-                <span v-else class="italic">No custom sender name — uses PC company name</span>
+                <span v-else class="italic">{{ t('shipping.noCustomSenderName') }}</span>
                 <button @click="openSenderEdit(store)"
-                  class="text-accent hover:underline ml-auto">Edit sender</button>
+                  class="text-accent hover:underline ml-auto">{{ t('shipping.editSenderButton') }}</button>
               </div>
 
               <!-- Ship-from address — read-only, synced from this store's ShipStation warehouse -->
               <div class="pt-2 border-t border-card-border/60 text-xs">
                 <div class="flex items-start justify-between gap-2">
                   <div>
-                    <div class="text-text-muted mb-0.5">Ship-From Address (from ShipStation)</div>
+                    <div class="text-text-muted mb-0.5">{{ t('shipping.shipFromAddressHeader') }}</div>
                     <div v-if="store.ship_from_configured" class="text-text-secondary">
                       {{ shipFromAddressLine(store) }}
                       <span v-if="store.ship_from_phone" class="text-text-muted"> · {{ store.ship_from_phone }}</span>
                     </div>
                     <div v-else class="text-amber-600 italic">
-                      ⚠ Not configured — orders from this store can't be rated or labeled until synced.
+                      {{ t('shipping.shipFromNotConfigured') }}
                     </div>
                   </div>
                   <button @click="syncStoreShipFrom(store)" :disabled="syncingShipFromId === store.id"
                     class="btn-secondary text-xs py-1 px-2.5 shrink-0 disabled:opacity-50"
-                    title="Re-fetch the ship-from address from this store's ShipStation warehouse">
-                    {{ syncingShipFromId === store.id ? '…' : '↻ Sync Address' }}
+                    :title="t('shipping.syncAddressTooltip')">
+                    {{ syncingShipFromId === store.id ? '…' : t('shipping.syncAddressButton') }}
                   </button>
                 </div>
               </div>
@@ -445,45 +492,91 @@ function accountStores(accountId) {
     <div v-if="editModal"
       class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4">
-        <h3 class="font-semibold text-lg">Edit Account Credentials</h3>
+        <h3 class="font-semibold text-lg">{{ t('shipping.editAccountCredentialsTitle') }}</h3>
         <div class="text-sm text-text-secondary">{{ editTarget?.label }}</div>
 
         <div v-if="editError" class="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
           {{ editError }}
         </div>
 
+        <div aria-hidden="true" style="position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;">
+          <input type="text" name="username" autocomplete="username" tabindex="-1" />
+          <input type="password" name="password" autocomplete="current-password" tabindex="-1" />
+        </div>
+
         <div class="space-y-3">
           <div>
-            <label class="text-xs text-text-secondary block mb-1">Label</label>
-            <input v-model="editForm.label" type="text"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipping.labelField') }}</label>
+            <input v-model="editForm.label" type="text" autocomplete="off"
               class="w-full rounded-lg border border-card-border px-3 py-2 text-sm" />
           </div>
           <div class="border-t border-card-border pt-3">
-            <div class="text-xs text-text-muted mb-2">Leave blank to keep existing API credentials</div>
+            <div class="text-xs text-text-muted mb-2">{{ t('shipping.leaveBlankHint') }}</div>
             <div>
-              <label class="text-xs text-text-secondary block mb-1">New API Key</label>
-              <input v-model="editForm.api_key" type="password"
-                placeholder="Enter new key to replace"
+              <label class="text-xs text-text-secondary block mb-1">{{ t('shipping.newApiKeyLabel') }}</label>
+              <input v-model="editForm.api_key" type="password" autocomplete="new-password"
+                :placeholder="t('shipping.enterNewKeyPlaceholder')"
                 class="w-full rounded-lg border border-card-border px-3 py-2 text-sm font-mono" />
             </div>
           </div>
           <div v-if="editTarget?.api_version === 'V1'">
-            <label class="text-xs text-text-secondary block mb-1">New API Secret</label>
-            <input v-model="editForm.api_secret" type="password"
-              placeholder="Enter new secret to replace"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipping.newApiSecretLabel') }}</label>
+            <input v-model="editForm.api_secret" type="password" autocomplete="new-password"
+              :placeholder="t('shipping.enterNewSecretPlaceholder')"
               class="w-full rounded-lg border border-card-border px-3 py-2 text-sm font-mono" />
           </div>
         </div>
 
         <div v-if="editForm.api_key" class="text-xs text-text-muted bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
-          New credentials will be verified against ShipStation before saving.
+          {{ t('shipping.newCredentialsVerifyHint') }}
         </div>
 
         <div class="flex gap-3 pt-1">
-          <button @click="editModal = false" class="btn-secondary flex-1 text-sm">Cancel</button>
+          <button @click="editModal = false" class="btn-secondary flex-1 text-sm">{{ t('common.cancel') }}</button>
           <button @click="submitEdit" :disabled="editLoading"
             class="btn-primary flex-1 text-sm disabled:opacity-50">
-            {{ editLoading ? 'Verifying…' : 'Save Changes' }}
+            {{ editLoading ? t('shipping.verifyingEllipsis') : t('shipping.saveChangesButton') }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
+
+  <!-- Tracking-only V2 key modal -->
+  <Teleport to="body">
+    <div v-if="trackingKeyModal"
+      class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+      <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4">
+        <h3 class="font-semibold text-lg">{{ t('shipping.trackingKeyModalTitle') }}</h3>
+        <div class="text-sm text-text-secondary">{{ trackingKeyTarget?.label }}</div>
+        <div class="text-xs text-text-muted bg-sky-50 border border-sky-100 rounded-lg px-3 py-2">
+          {{ t('shipping.trackingKeyExplainer') }}
+        </div>
+
+        <div v-if="trackingKeyError" class="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
+          {{ trackingKeyError }}
+        </div>
+
+        <!-- Decoy credential pair — gives Chrome's saved-login autofill a harmless
+             place to land instead of the real key field or, worse, an unrelated
+             input elsewhere on the page (the sidebar search box). Never read from. -->
+        <div aria-hidden="true" style="position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;">
+          <input type="text" name="username" autocomplete="username" tabindex="-1" />
+          <input type="password" name="password" autocomplete="current-password" tabindex="-1" />
+        </div>
+
+        <div>
+          <label class="text-xs text-text-secondary block mb-1">{{ t('shipping.trackingKeyFieldLabel') }}</label>
+          <input v-model="trackingKeyForm.tracking_v2_api_key" type="password" autocomplete="new-password"
+            :placeholder="t('shipping.enterNewKeyPlaceholder')"
+            class="w-full rounded-lg border border-card-border px-3 py-2 text-sm font-mono" />
+        </div>
+
+        <div class="flex gap-3 pt-1">
+          <button @click="trackingKeyModal = false" class="btn-secondary flex-1 text-sm">{{ t('common.cancel') }}</button>
+          <button @click="submitTrackingKey" :disabled="trackingKeyLoading || !trackingKeyForm.tracking_v2_api_key"
+            class="btn-primary flex-1 text-sm disabled:opacity-50">
+            {{ trackingKeyLoading ? t('shipping.verifyingEllipsis') : t('shipping.saveChangesButton') }}
           </button>
         </div>
       </div>
@@ -496,61 +589,66 @@ function accountStores(accountId) {
       class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
       >
       <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4">
-        <h3 class="font-semibold text-lg">Connect ShipStation Account</h3>
+        <h3 class="font-semibold text-lg">{{ t('shipping.connectAccountTitle') }}</h3>
 
         <div v-if="addError" class="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
           {{ addError }}
         </div>
 
+        <div aria-hidden="true" style="position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;">
+          <input type="text" name="username" autocomplete="username" tabindex="-1" />
+          <input type="password" name="password" autocomplete="current-password" tabindex="-1" />
+        </div>
+
         <div class="space-y-3">
           <div>
-            <label class="text-xs text-text-secondary block mb-1">Label (e.g. "Main Store")</label>
-            <input v-model="addForm.label" type="text"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipping.labelExampleHint') }}</label>
+            <input v-model="addForm.label" type="text" autocomplete="off"
               class="w-full rounded-lg border border-card-border px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="text-xs text-text-secondary block mb-1">API Version</label>
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipping.apiVersionField') }}</label>
             <select v-model="addForm.api_version"
               class="w-full rounded-lg border border-card-border px-3 py-2 text-sm">
-              <option value="V1">V1 (API Key + Secret)</option>
-              <option value="V2">V2 (API Key only)</option>
+              <option value="V1">{{ t('shipping.v1Option') }}</option>
+              <option value="V2">{{ t('shipping.v2Option') }}</option>
             </select>
           </div>
           <div>
-            <label class="text-xs text-text-secondary block mb-1">API Key</label>
-            <input v-model="addForm.api_key" type="password"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipping.apiKeyField') }}</label>
+            <input v-model="addForm.api_key" type="password" autocomplete="new-password"
               class="w-full rounded-lg border border-card-border px-3 py-2 text-sm font-mono" />
           </div>
           <div v-if="addForm.api_version === 'V1'">
-            <label class="text-xs text-text-secondary block mb-1">API Secret</label>
-            <input v-model="addForm.api_secret" type="password"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipping.apiSecretField') }}</label>
+            <input v-model="addForm.api_secret" type="password" autocomplete="new-password"
               class="w-full rounded-lg border border-card-border px-3 py-2 text-sm font-mono" />
           </div>
         </div>
 
         <div class="text-xs text-text-muted bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
-          Credentials are verified against ShipStation before saving and stored encrypted.
+          {{ t('shipping.credentialsEncryptedHint') }}
         </div>
 
         <div class="flex gap-3 pt-1">
-          <button @click="addModal = false" class="btn-secondary flex-1 text-sm">Cancel</button>
+          <button @click="addModal = false" class="btn-secondary flex-1 text-sm">{{ t('common.cancel') }}</button>
           <button @click="submitAdd" :disabled="addLoading || !addForm.api_key || !addForm.label"
             class="btn-primary flex-1 text-sm disabled:opacity-50">
-            {{ addLoading ? 'Verifying…' : 'Connect' }}
+            {{ addLoading ? t('shipping.verifyingEllipsis') : t('shipping.connectButton') }}
           </button>
         </div>
       </div>
     </div>
   </Teleport>
 
-  <!-- Assign sub-users modal -->
+  <!-- Assign customers modal -->
   <Teleport to="body">
     <div v-if="assignModal"
       class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
       >
       <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4">
-        <h3 class="font-semibold">Assign Sub-users</h3>
-        <div class="text-sm text-text-secondary">Store: <b>{{ assignStore?.name }}</b></div>
+        <h3 class="font-semibold">{{ t('shipping.assignCustomersTitle') }}</h3>
+        <div class="text-sm text-text-secondary">{{ t('shipping.storeLabel') }} <b>{{ assignStore?.name }}</b></div>
 
         <div class="space-y-2 max-h-60 overflow-y-auto">
           <label v-for="su in subUsers" :key="su.id"
@@ -565,15 +663,15 @@ function accountStores(accountId) {
             </div>
           </label>
           <div v-if="!subUsers.length" class="text-sm text-text-muted text-center py-4">
-            No sub-users yet.
+            {{ t('shipping.noSubUsersYet') }}
           </div>
         </div>
 
         <div class="flex gap-3">
-          <button @click="assignModal = false" class="btn-secondary flex-1 text-sm">Cancel</button>
+          <button @click="assignModal = false" class="btn-secondary flex-1 text-sm">{{ t('common.cancel') }}</button>
           <button @click="saveAssign" :disabled="assignLoading"
             class="btn-primary flex-1 text-sm">
-            {{ assignLoading ? 'Saving…' : 'Save' }}
+            {{ assignLoading ? t('common.saving') : t('common.save') }}
           </button>
         </div>
       </div>

@@ -1,0 +1,58 @@
+export default {
+  title: 'Ekip Üyeleri',
+  addTeamMember: 'Ekip Üyesi Ekle',
+  accessIntro: 'Bir ekip üyesi panelinize tam erişime sahip olur:',
+  accessModules: {
+    orders: 'Siparişler',
+    production: 'Üretim',
+    catalog: 'Katalog',
+    shippingSettings: 'Kargo Ayarları',
+    customers: 'Müşteriler',
+    stats: 'İstatistikler',
+    balanceHistory: 'Bakiye Geçmişi',
+  },
+  restrictedModules: {
+    invoices: 'Faturalar',
+    itemReports: 'Ürün Raporları',
+  },
+  ownerOnlyTitle: 'Sadece sahip — ekip üyesine asla açılmaz',
+  accessListFixedNote: 'Bu liste sabittir, ekip üyesine göre özelleştirilemez.',
+  failedToLoad: 'Ekip üyeleri yüklenemedi.',
+  empty: {
+    title: 'Henüz ekip üyesi yok',
+    subtitle: 'Yardımcılarınıza kendi giriş bilgilerini verin.',
+  },
+  table: {
+    nameEmail: 'Ad / E-posta',
+    status: 'Durum',
+    actions: 'İşlemler',
+  },
+  active: 'Aktif',
+  inactive: 'Pasif',
+  deactivate: 'Pasifleştir',
+  activate: 'Aktifleştir',
+  modal: {
+    newTeamMember: 'Yeni Ekip Üyesi',
+    editTitle: 'Düzenle — {email}',
+    emailLabel: 'E-posta',
+    fullNameLabel: 'Ad Soyad',
+    passwordLabel: 'Şifre',
+    newPasswordLabel: 'Yeni Şifre (mevcut şifreyi korumak için boş bırakın)',
+    create: 'Oluştur',
+    creating: 'Oluşturuluyor…',
+  },
+  toasts: {
+    created: 'Ekip üyesi oluşturuldu.',
+    updated: 'Ekip üyesi güncellendi.',
+    toggled: '{email} {status}.',
+  },
+  statusWords: {
+    deactivated: 'pasifleştirildi',
+    activated: 'aktifleştirildi',
+  },
+  errors: {
+    createFailed: 'Ekip üyesi oluşturulamadı.',
+    saveFailed: 'Değişiklikler kaydedilemedi.',
+    toggleFailed: 'Durum değiştirilemedi.',
+  },
+}

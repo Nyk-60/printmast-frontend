@@ -1,7 +1,10 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { shippingApi, catalogApi } from '@/api/endpoints'
 import { confirmDialog } from '@/composables/useConfirm'
+
+const { t } = useI18n()
 
 const loading = ref(true)
 const categories = ref([])
@@ -47,7 +50,7 @@ async function addRule(categoryId) {
     newRuleForms[categoryId] = blankForm()
   } catch (e) {
     const d = e?.response?.data
-    ruleError.value = d?.non_field_errors?.[0] ?? d?.detail ?? Object.values(d ?? {})[0]?.[0] ?? 'Failed to add rule.'
+    ruleError.value = d?.non_field_errors?.[0] ?? d?.detail ?? Object.values(d ?? {})[0]?.[0] ?? t('boxRules.addRuleFailed')
   } finally {
     addingCategoryId.value = null
   }
@@ -56,15 +59,15 @@ async function addRule(categoryId) {
 async function removeRule(rule) {
   const upper = rule.max_weight_oz ?? '∞'
   if (!(await confirmDialog({
-    title: `Remove the ${rule.min_weight_oz}–${upper} oz box rule?`,
-    message: `${rule.length_in}×${rule.width_in}×${rule.height_in}" box will no longer be used for this bracket.`,
+    title: t('boxRules.removeRuleTitle', { min: rule.min_weight_oz, max: upper }),
+    message: t('boxRules.removeRuleMessage', { length: rule.length_in, width: rule.width_in, height: rule.height_in }),
     danger: true,
   }))) return
   try {
     await shippingApi.deleteCategoryBoxRule(rule.id)
     rules.value = rules.value.filter(r => r.id !== rule.id)
   } catch {
-    ruleError.value = 'Failed to remove rule.'
+    ruleError.value = t('boxRules.removeRuleFailed')
   }
 }
 
@@ -85,12 +88,9 @@ onMounted(async () => {
     <template v-else>
       <div class="card p-5">
         <div class="mb-4">
-          <div class="font-semibold">Box Rules by Category</div>
+          <div class="font-semibold">{{ t('boxRules.heading') }}</div>
           <div class="text-xs text-text-muted mt-0.5">
-            A fixed box size for orders made up entirely of one category, picked by the order's
-            total weight. This takes priority over the per-size package dimensions set on each
-            product (Catalog) — those only apply when an order mixes categories, or when no
-            bracket here matches its weight.
+            {{ t('boxRules.helperText') }}
           </div>
         </div>
 
@@ -99,7 +99,7 @@ onMounted(async () => {
         </div>
 
         <div v-if="!categories.length" class="text-sm text-text-muted text-center py-4">
-          No categories yet — add one from Catalog first.
+          {{ t('boxRules.noCategories') }}
         </div>
 
         <div v-else class="space-y-5">
@@ -113,43 +113,43 @@ onMounted(async () => {
                   <span class="font-medium">{{ rule.min_weight_oz }}–{{ rule.max_weight_oz ?? '∞' }} oz</span>
                   <span class="text-text-muted text-xs ml-2">{{ rule.length_in }}×{{ rule.width_in }}×{{ rule.height_in }}"</span>
                 </div>
-                <button @click="removeRule(rule)" class="text-xs text-red-500 hover:underline">Remove</button>
+                <button @click="removeRule(rule)" class="text-xs text-red-500 hover:underline">{{ t('common.remove') }}</button>
               </div>
             </div>
-            <div v-else class="text-xs text-text-muted mb-3">No box rules configured for this category yet.</div>
+            <div v-else class="text-xs text-text-muted mb-3">{{ t('boxRules.noRulesForCategory') }}</div>
 
             <!-- Add new bracket -->
             <div class="flex flex-wrap gap-2 items-end">
               <div>
-                <label class="text-[10px] text-text-muted block mb-0.5">From (oz)</label>
-                <input v-model="newRuleForms[cat.id].min_weight_oz" type="number" step="0.01" min="0" placeholder="0"
+                <label class="text-[10px] text-text-muted block mb-0.5">{{ t('boxRules.fromOzLabel') }}</label>
+                <input v-model="newRuleForms[cat.id].min_weight_oz" type="number" step="0.01" min="0" :placeholder="t('boxRules.fromOzPlaceholder')"
                   class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-20" />
               </div>
               <div>
-                <label class="text-[10px] text-text-muted block mb-0.5">Up to (oz, blank = ∞)</label>
-                <input v-model="newRuleForms[cat.id].max_weight_oz" type="number" step="0.01" min="0" placeholder="∞"
+                <label class="text-[10px] text-text-muted block mb-0.5">{{ t('boxRules.upToOzLabel') }}</label>
+                <input v-model="newRuleForms[cat.id].max_weight_oz" type="number" step="0.01" min="0" :placeholder="t('boxRules.upToOzPlaceholder')"
                   class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-28" />
               </div>
               <div>
-                <label class="text-[10px] text-text-muted block mb-0.5">L"</label>
-                <input v-model="newRuleForms[cat.id].length_in" type="number" step="0.1" min="0" placeholder="20"
+                <label class="text-[10px] text-text-muted block mb-0.5">{{ t('boxRules.lengthLabel') }}</label>
+                <input v-model="newRuleForms[cat.id].length_in" type="number" step="0.1" min="0" :placeholder="t('boxRules.lengthPlaceholder')"
                   class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-16" />
               </div>
               <div>
-                <label class="text-[10px] text-text-muted block mb-0.5">W"</label>
-                <input v-model="newRuleForms[cat.id].width_in" type="number" step="0.1" min="0" placeholder="15"
+                <label class="text-[10px] text-text-muted block mb-0.5">{{ t('boxRules.widthLabel') }}</label>
+                <input v-model="newRuleForms[cat.id].width_in" type="number" step="0.1" min="0" :placeholder="t('boxRules.widthPlaceholder')"
                   class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-16" />
               </div>
               <div>
-                <label class="text-[10px] text-text-muted block mb-0.5">H"</label>
-                <input v-model="newRuleForms[cat.id].height_in" type="number" step="0.1" min="0" placeholder="15"
+                <label class="text-[10px] text-text-muted block mb-0.5">{{ t('boxRules.heightLabel') }}</label>
+                <input v-model="newRuleForms[cat.id].height_in" type="number" step="0.1" min="0" :placeholder="t('boxRules.heightPlaceholder')"
                   class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-16" />
               </div>
               <button @click="addRule(cat.id)"
                 :disabled="addingCategoryId === cat.id || newRuleForms[cat.id].min_weight_oz === ''
                   || newRuleForms[cat.id].length_in === '' || newRuleForms[cat.id].width_in === '' || newRuleForms[cat.id].height_in === ''"
                 class="btn-secondary text-xs py-1.5 px-3 disabled:opacity-50">
-                {{ addingCategoryId === cat.id ? '…' : '+ Add' }}
+                {{ addingCategoryId === cat.id ? '…' : t('boxRules.addButton') }}
               </button>
             </div>
           </div>

@@ -1,0 +1,16 @@
+export default {
+  failedToLoadInvoices: 'Faturalar yüklenemedi.',
+  unpaidBanner: '{count} ödenmemiş faturanız var.',
+  noUnpaidInvoices: 'Ödenmemiş fatura yok.',
+  statusLabel: 'Durum',
+  statusAny: 'Tümü',
+  statusPending: 'Beklemede',
+  statusOverdue: 'Gecikmiş',
+  statusPaid: 'Ödendi',
+  invoicesTitle: 'Faturalar',
+  totalCount: 'Toplam {count}',
+  noInvoicesFound: 'Fatura bulunamadı.',
+  pageOf: 'Sayfa {page} / {total}',
+  prev: '‹ Önceki',
+  next: 'Sonraki ›',
+}

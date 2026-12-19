@@ -1,7 +1,10 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { shippingApi } from '@/api/endpoints'
 import { confirmDialog } from '@/composables/useConfirm'
+
+const { t } = useI18n()
 
 const loading = ref(true)
 const error   = ref('')
@@ -11,12 +14,12 @@ const PROVIDER_CHOICES = [
   { value: 'byelabel',    label: 'ByeLabel' },
 ]
 
-const CATEGORIES = [
-  { key: 'standard', label: 'Standard Shipping' },
-  { key: 'priority', label: 'Priority' },
-  { key: 'express',  label: 'Express' },
-  { key: 'media_mail', label: 'Media Mail' },
-]
+const CATEGORIES = computed(() => [
+  { key: 'standard', label: t('shippingOptions.categoryStandard') },
+  { key: 'priority', label: t('shippingOptions.categoryPriority') },
+  { key: 'express',  label: t('shippingOptions.categoryExpress') },
+  { key: 'media_mail', label: t('shippingOptions.categoryMediaMail') },
+])
 
 const serviceOptions = ref([])
 const newOptionForms = reactive({
@@ -50,7 +53,7 @@ async function saveMediaMailWeight() {
     })
     mediaMailWeightSaved.value = mediaMailWeight.value
   } catch {
-    error.value = 'Failed to save the Media Mail weight limit.'
+    error.value = t('shippingOptions.saveMediaMailWeightFailed')
   } finally {
     mediaMailSaving.value = false
   }
@@ -76,19 +79,19 @@ async function addServiceOption(category) {
     serviceOptions.value.push(data)
     newOptionForms[category] = { provider: 'shipstation', carrier_code: '', service_code: '', service_name: '', estimated_days: '' }
   } catch (e) {
-    error.value = e?.response?.data?.detail ?? 'Failed to add shipping option.'
+    error.value = e?.response?.data?.detail ?? t('shippingOptions.addOptionFailed')
   } finally {
     addingOptionCategory.value = null
   }
 }
 
 async function removeServiceOption(option) {
-  if (!(await confirmDialog({ title: `Remove "${option.service_name || option.service_code}"?`, danger: true }))) return
+  if (!(await confirmDialog({ title: t('shippingOptions.removeOptionTitle', { name: option.service_name || option.service_code }), danger: true }))) return
   try {
     await shippingApi.deleteServiceOption(option.id)
     serviceOptions.value = serviceOptions.value.filter(o => o.id !== option.id)
   } catch {
-    error.value = 'Failed to remove shipping option.'
+    error.value = t('shippingOptions.removeOptionFailed')
   }
 }
 
@@ -98,7 +101,7 @@ async function toggleServiceOptionActive(option) {
     const idx = serviceOptions.value.findIndex(o => o.id === option.id)
     if (idx !== -1) serviceOptions.value[idx] = data
   } catch {
-    error.value = 'Failed to update shipping option.'
+    error.value = t('shippingOptions.updateOptionFailed')
   }
 }
 
@@ -130,7 +133,7 @@ async function saveEditOption(option) {
     if (idx !== -1) serviceOptions.value[idx] = data
     editingOptionId.value = null
   } catch (e) {
-    error.value = e?.response?.data?.detail ?? 'Failed to update shipping option.'
+    error.value = e?.response?.data?.detail ?? t('shippingOptions.updateOptionFailed')
   } finally {
     savingOptionEdit.value = false
   }
@@ -154,10 +157,9 @@ onMounted(async () => {
 
     <div v-else class="card p-5">
       <div class="mb-4">
-        <div class="font-semibold">Shipping Options</div>
+        <div class="font-semibold">{{ t('shippingOptions.heading') }}</div>
         <div class="text-xs text-text-muted mt-0.5">
-          Define which carrier/service combinations are available in each category, per provider.
-          Sub-users will choose a default from these options and can only select among them.
+          {{ t('shippingOptions.helperText') }}
         </div>
       </div>
 
@@ -167,18 +169,16 @@ onMounted(async () => {
 
           <div v-if="cat.key === 'media_mail'" class="flex flex-wrap items-end gap-2 mb-3 p-2.5 bg-sidebar-bg rounded-lg">
             <div>
-              <label class="text-[10px] text-text-muted block mb-0.5">Auto-select under (oz)</label>
-              <input v-model="mediaMailWeight" type="number" step="0.01" min="0" placeholder="e.g. 13 (blank = off)"
+              <label class="text-[10px] text-text-muted block mb-0.5">{{ t('shippingOptions.mediaMailAutoSelectLabel') }}</label>
+              <input v-model="mediaMailWeight" type="number" step="0.01" min="0" :placeholder="t('shippingOptions.mediaMailAutoSelectPlaceholder')"
                 class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-40" />
             </div>
             <button @click="saveMediaMailWeight" :disabled="mediaMailSaving || mediaMailWeight === mediaMailWeightSaved"
               class="btn-primary text-xs py-1.5 px-3 disabled:opacity-50">
-              {{ mediaMailSaving ? '…' : 'Save' }}
+              {{ mediaMailSaving ? '…' : t('common.save') }}
             </button>
             <span class="text-[11px] text-text-muted w-full">
-              Orders made entirely of "Media Mail Eligible" products (set per product in Catalog), at or
-              under this weight, auto-select the option below instead of the sub-user's normal category.
-              Blank disables this.
+              {{ t('shippingOptions.mediaMailHelperText') }}
             </span>
           </div>
 
@@ -189,39 +189,39 @@ onMounted(async () => {
               <!-- Edit mode -->
               <div v-if="editingOptionId === opt.id" class="flex flex-wrap gap-2 items-end">
                 <div>
-                  <label class="text-[10px] text-text-muted block mb-0.5">Provider</label>
+                  <label class="text-[10px] text-text-muted block mb-0.5">{{ t('shippingOptions.providerLabel') }}</label>
                   <select v-model="editOptionForm.provider" class="rounded-lg border border-card-border px-2 py-1 text-xs w-28">
                     <option v-for="c in PROVIDER_CHOICES" :key="c.value" :value="c.value">{{ c.label }}</option>
                   </select>
                 </div>
                 <div>
-                  <label class="text-[10px] text-text-muted block mb-0.5">Carrier Code</label>
+                  <label class="text-[10px] text-text-muted block mb-0.5">{{ t('shippingOptions.carrierCodeLabel') }}</label>
                   <input v-model="editOptionForm.carrier_code" type="text"
                     class="rounded-lg border border-card-border px-2 py-1 text-xs w-28" />
                 </div>
                 <div>
-                  <label class="text-[10px] text-text-muted block mb-0.5">Service Code</label>
+                  <label class="text-[10px] text-text-muted block mb-0.5">{{ t('shippingOptions.serviceCodeLabel') }}</label>
                   <input v-model="editOptionForm.service_code" type="text"
                     class="rounded-lg border border-card-border px-2 py-1 text-xs w-40" />
                 </div>
                 <div>
-                  <label class="text-[10px] text-text-muted block mb-0.5" title="Shown to sub-users as-is — never mention the provider (ShipStation, ByeLabel, ...), that stays internal.">Display Name (sub-user sees this)</label>
+                  <label class="text-[10px] text-text-muted block mb-0.5" :title="t('shippingOptions.displayNameHint')">{{ t('shippingOptions.displayNameLabel') }}</label>
                   <input v-model="editOptionForm.service_name" type="text"
-                    title="Shown to sub-users as-is — never mention the provider (ShipStation, ByeLabel, ...), that stays internal."
+                    :title="t('shippingOptions.displayNameHint')"
                     class="rounded-lg border border-card-border px-2 py-1 text-xs w-44" />
                 </div>
                 <div>
-                  <label class="text-[10px] text-text-muted block mb-0.5">Est. Delivery</label>
-                  <input v-model="editOptionForm.estimated_days" type="text" placeholder="e.g. 2-5 business days"
+                  <label class="text-[10px] text-text-muted block mb-0.5">{{ t('shippingOptions.estDeliveryLabel') }}</label>
+                  <input v-model="editOptionForm.estimated_days" type="text" :placeholder="t('shippingOptions.estDeliveryPlaceholder')"
                     class="rounded-lg border border-card-border px-2 py-1 text-xs w-36" />
                 </div>
                 <button @click="saveEditOption(opt)"
                   :disabled="savingOptionEdit || !editOptionForm.carrier_code || !editOptionForm.service_code"
                   class="btn-primary text-xs py-1 px-3 disabled:opacity-50">
-                  {{ savingOptionEdit ? '…' : 'Save' }}
+                  {{ savingOptionEdit ? '…' : t('common.save') }}
                 </button>
                 <button @click="cancelEditOption" :disabled="savingOptionEdit"
-                  class="btn-secondary text-xs py-1 px-3">Cancel</button>
+                  class="btn-secondary text-xs py-1 px-3">{{ t('common.cancel') }}</button>
               </div>
 
               <!-- View mode -->
@@ -236,49 +236,49 @@ onMounted(async () => {
                   <button @click="toggleServiceOptionActive(opt)"
                     class="text-xs px-2 py-0.5 rounded-full"
                     :class="opt.is_active ? 'bg-emerald-50 text-emerald-600' : 'bg-gray-100 text-text-muted'">
-                    {{ opt.is_active ? 'Active' : 'Inactive' }}
+                    {{ opt.is_active ? t('shippingOptions.activeLabel') : t('shippingOptions.inactiveLabel') }}
                   </button>
-                  <button @click="startEditOption(opt)" class="text-xs text-accent hover:underline">Edit</button>
-                  <button @click="removeServiceOption(opt)" class="text-xs text-red-500 hover:underline">Remove</button>
+                  <button @click="startEditOption(opt)" class="text-xs text-accent hover:underline">{{ t('common.edit') }}</button>
+                  <button @click="removeServiceOption(opt)" class="text-xs text-red-500 hover:underline">{{ t('common.remove') }}</button>
                 </div>
               </div>
             </div>
           </div>
-          <div v-else class="text-xs text-text-muted mb-3">No options configured for this category yet.</div>
+          <div v-else class="text-xs text-text-muted mb-3">{{ t('shippingOptions.noOptionsForCategory') }}</div>
 
           <!-- Add new option -->
           <div class="flex flex-wrap gap-2 items-end">
             <div>
-              <label class="text-[10px] text-text-muted block mb-0.5">Provider</label>
+              <label class="text-[10px] text-text-muted block mb-0.5">{{ t('shippingOptions.providerLabel') }}</label>
               <select v-model="newOptionForms[cat.key].provider" class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-28">
                 <option v-for="c in PROVIDER_CHOICES" :key="c.value" :value="c.value">{{ c.label }}</option>
               </select>
             </div>
             <div>
-              <label class="text-[10px] text-text-muted block mb-0.5">Carrier Code</label>
-              <input v-model="newOptionForms[cat.key].carrier_code" type="text" placeholder="e.g. usps"
+              <label class="text-[10px] text-text-muted block mb-0.5">{{ t('shippingOptions.carrierCodeLabel') }}</label>
+              <input v-model="newOptionForms[cat.key].carrier_code" type="text" :placeholder="t('shippingOptions.carrierCodePlaceholder')"
                 class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-28" />
             </div>
             <div>
-              <label class="text-[10px] text-text-muted block mb-0.5">Service Code</label>
-              <input v-model="newOptionForms[cat.key].service_code" type="text" placeholder="e.g. usps_priority"
+              <label class="text-[10px] text-text-muted block mb-0.5">{{ t('shippingOptions.serviceCodeLabel') }}</label>
+              <input v-model="newOptionForms[cat.key].service_code" type="text" :placeholder="t('shippingOptions.serviceCodePlaceholder')"
                 class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-40" />
             </div>
             <div>
-              <label class="text-[10px] text-text-muted block mb-0.5" title="Shown to sub-users as-is — never mention the provider (ShipStation, ByeLabel, ...), that stays internal.">Display Name (sub-user sees this)</label>
-              <input v-model="newOptionForms[cat.key].service_name" type="text" placeholder="e.g. USPS Priority Mail (not: ByeLabel USPS)"
-                title="Shown to sub-users as-is — never mention the provider (ShipStation, ByeLabel, ...), that stays internal."
+              <label class="text-[10px] text-text-muted block mb-0.5" :title="t('shippingOptions.displayNameHint')">{{ t('shippingOptions.displayNameLabel') }}</label>
+              <input v-model="newOptionForms[cat.key].service_name" type="text" :placeholder="t('shippingOptions.serviceNamePlaceholder')"
+                :title="t('shippingOptions.displayNameHint')"
                 class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-44" />
             </div>
             <div>
-              <label class="text-[10px] text-text-muted block mb-0.5">Est. Delivery</label>
-              <input v-model="newOptionForms[cat.key].estimated_days" type="text" placeholder="e.g. 2-5 business days"
+              <label class="text-[10px] text-text-muted block mb-0.5">{{ t('shippingOptions.estDeliveryLabel') }}</label>
+              <input v-model="newOptionForms[cat.key].estimated_days" type="text" :placeholder="t('shippingOptions.estDeliveryPlaceholder')"
                 class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-36" />
             </div>
             <button @click="addServiceOption(cat.key)"
               :disabled="addingOptionCategory === cat.key || !newOptionForms[cat.key].carrier_code || !newOptionForms[cat.key].service_code"
               class="btn-secondary text-xs py-1.5 px-3 disabled:opacity-50">
-              {{ addingOptionCategory === cat.key ? '…' : '+ Add' }}
+              {{ addingOptionCategory === cat.key ? '…' : t('shippingOptions.addButton') }}
             </button>
           </div>
         </div>

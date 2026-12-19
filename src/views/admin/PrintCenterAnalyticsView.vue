@@ -1,8 +1,10 @@
 <script setup>
 import { ref, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { superAdminApi } from '@/api/endpoints'
 
+const { t } = useI18n()
 const route  = useRoute()
 const router = useRouter()
 const pcId   = route.params.id
@@ -35,7 +37,7 @@ async function load() {
     })
     data.value = d
   } catch {
-    error.value = 'Failed to load analytics.'
+    error.value = t('printCenterAnalytics.failedToLoadAnalytics')
   } finally {
     loading.value = false
   }
@@ -54,7 +56,7 @@ async function downloadXlsx() {
     link.click()
     URL.revokeObjectURL(url)
   } catch {
-    error.value = 'Export failed.'
+    error.value = t('printCenterAnalytics.exportFailed')
   }
 }
 
@@ -79,7 +81,7 @@ onMounted(() => {
         </svg>
       </button>
       <h1 class="text-2xl font-bold">
-        Analytics
+        {{ t('printCenterAnalytics.title') }}
         <span v-if="data" class="text-text-secondary font-normal text-lg ml-2">— {{ data.print_center }}</span>
       </h1>
     </div>
@@ -87,24 +89,24 @@ onMounted(() => {
     <!-- Date range + controls -->
     <div class="card p-4 flex flex-wrap items-end gap-4">
       <div>
-        <label class="text-xs text-text-secondary block mb-1">Start Date</label>
+        <label class="text-xs text-text-secondary block mb-1">{{ t('printCenterAnalytics.startDateLabel') }}</label>
         <input v-model="startDate" type="date"
           class="rounded-lg border border-card-border px-3 py-2 text-sm" />
       </div>
       <div>
-        <label class="text-xs text-text-secondary block mb-1">End Date</label>
+        <label class="text-xs text-text-secondary block mb-1">{{ t('printCenterAnalytics.endDateLabel') }}</label>
         <input v-model="endDate" type="date"
           class="rounded-lg border border-card-border px-3 py-2 text-sm" />
       </div>
       <div class="text-xs text-text-muted self-center">
-        Based on: <strong>{{ data?.timezone || '—' }}</strong> timezone
+        {{ t('printCenterAnalytics.basedOn') }} <strong>{{ data?.timezone || '—' }}</strong> {{ t('printCenterAnalytics.timezoneSuffix') }}
       </div>
       <div class="flex gap-2 ml-auto">
         <button @click="load" :disabled="loading" class="btn-primary text-sm">
-          {{ loading ? 'Loading…' : 'Apply' }}
+          {{ loading ? t('common.loading') : t('printCenterAnalytics.apply') }}
         </button>
         <button @click="downloadXlsx" :disabled="!data" class="btn-secondary text-sm">
-          Export Excel
+          {{ t('printCenterAnalytics.exportExcelBtn') }}
         </button>
       </div>
     </div>
@@ -125,25 +127,25 @@ onMounted(() => {
       <!-- Summary cards -->
       <div class="grid grid-cols-2 gap-4">
         <div class="card p-5">
-          <div class="text-xs text-text-secondary">Processed Orders</div>
+          <div class="text-xs text-text-secondary">{{ t('printCenterAnalytics.processedOrders') }}</div>
           <div class="text-4xl font-bold text-accent-dark mt-1">{{ data.order_count.toLocaleString() }}</div>
         </div>
         <div class="card p-5">
-          <div class="text-xs text-text-secondary">Processed Items</div>
+          <div class="text-xs text-text-secondary">{{ t('printCenterAnalytics.processedItems') }}</div>
           <div class="text-4xl font-bold text-purple-600 mt-1">{{ data.item_count.toLocaleString() }}</div>
         </div>
       </div>
 
       <!-- No data -->
       <div v-if="!data.products.length" class="card p-10 text-center text-text-muted text-sm">
-        No processed orders in this period.
+        {{ t('printCenterAnalytics.noProcessedOrders') }}
       </div>
 
       <!-- Product breakdown -->
       <div v-else class="card overflow-hidden">
         <div class="px-5 py-3 border-b border-card-border flex items-center justify-between">
-          <h3 class="font-semibold text-sm">Product Breakdown</h3>
-          <span class="text-xs text-text-muted">{{ data.products.length }} product(s)</span>
+          <h3 class="font-semibold text-sm">{{ t('printCenterAnalytics.productBreakdown') }}</h3>
+          <span class="text-xs text-text-muted">{{ t('printCenterAnalytics.productsCount', { count: data.products.length }) }}</span>
         </div>
 
         <div class="divide-y divide-card-border">
@@ -164,7 +166,7 @@ onMounted(() => {
               </div>
               <div class="text-right">
                 <div class="font-bold text-lg">{{ product.count.toLocaleString() }}</div>
-                <div class="text-xs text-text-muted">items</div>
+                <div class="text-xs text-text-muted">{{ t('printCenterAnalytics.itemsLabel') }}</div>
               </div>
             </div>
 
@@ -173,10 +175,10 @@ onMounted(() => {
               <table class="w-full text-sm">
                 <thead>
                   <tr class="text-xs text-text-secondary border-b border-card-border">
-                    <th class="text-left px-10 py-2">Color</th>
-                    <th class="text-left px-4 py-2">Size</th>
-                    <th class="text-right px-5 py-2">Count</th>
-                    <th class="text-right px-5 py-2">% of product</th>
+                    <th class="text-left px-10 py-2">{{ t('printCenterAnalytics.colorHeader') }}</th>
+                    <th class="text-left px-4 py-2">{{ t('printCenterAnalytics.sizeHeader') }}</th>
+                    <th class="text-right px-5 py-2">{{ t('printCenterAnalytics.countHeader') }}</th>
+                    <th class="text-right px-5 py-2">{{ t('printCenterAnalytics.percentOfProductHeader') }}</th>
                   </tr>
                 </thead>
                 <tbody>

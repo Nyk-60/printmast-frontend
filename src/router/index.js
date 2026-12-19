@@ -96,6 +96,24 @@ const routes = [
         meta: { roles: ['sub_user'] },
       },
       {
+        path: 'account-settings',
+        name: 'account-settings',
+        component: () => import('@/views/AccountSettingsView.vue'),
+        meta: { roles: ['sub_user'] },
+      },
+      {
+        path: 'canva-settings',
+        name: 'canva-settings',
+        component: () => import('@/views/CanvaSettingsView.vue'),
+        meta: { roles: ['sub_user'] },
+      },
+      {
+        path: 'custom-design-settings',
+        name: 'custom-design-settings',
+        component: () => import('@/views/CustomDesignSettingsView.vue'),
+        meta: { roles: ['sub_user'] },
+      },
+      {
         path: 'team-members',
         name: 'team-members',
         component: () => import('@/views/TeamMembersView.vue'),
@@ -136,9 +154,30 @@ const routes = [
         meta: { roles: ['print_center'] },
       },
       {
-        path: 'shipping',
-        name: 'shipping',
-        component: () => import('@/views/ShippingView.vue'),
+        path: 'integrations',
+        name: 'integrations',
+        component: () => import('@/views/IntegrationsView.vue'),
+        redirect: { name: 'integrations-shipstation' },
+        meta: { roles: ['print_center'] },
+        children: [
+          {
+            path: 'shipstation',
+            name: 'integrations-shipstation',
+            component: () => import('@/views/ShippingView.vue'),
+            meta: { roles: ['print_center'] },
+          },
+          {
+            path: 'storage',
+            name: 'integrations-storage',
+            component: () => import('@/views/integrations/StorageSettingsView.vue'),
+            meta: { roles: ['print_center'] },
+          },
+        ],
+      },
+      {
+        path: 'account-settings',
+        name: 'pc-account-settings',
+        component: () => import('@/views/AccountSettingsView.vue'),
         meta: { roles: ['print_center'] },
       },
       {
@@ -187,6 +226,15 @@ const routes = [
         meta: { roles: ['print_center'] },
       },
       {
+        path: 'pc-team-members',
+        name: 'pc-team-members',
+        component: () => import('@/views/PCTeamMembersView.vue'),
+        // Only the real PC owner manages their own team — a PC team member
+        // doesn't get this page even though it's otherwise a 'print_center'
+        // route.
+        meta: { roles: ['print_center'], pcOwnerOnly: true },
+      },
+      {
         path: 'finance',
         name: 'pc-finance',
         component: () => import('@/views/PCFinanceSettingsView.vue'),
@@ -203,26 +251,40 @@ const routes = [
             path: 'invoices',
             name: 'pc-finance-invoices',
             component: () => import('@/views/finance-pc/PCInvoicesView.vue'),
-            meta: { roles: ['print_center'] },
+            // One of the two Finance pages a PC Team Member must never
+            // reach — Balance History above stays open to them.
+            meta: { roles: ['print_center'], pcFinanceOwnerOnly: true },
           },
           {
             path: 'item-reports',
             name: 'pc-finance-item-reports',
             component: () => import('@/views/finance-pc/PCItemReportsView.vue'),
-            meta: { roles: ['print_center'] },
+            meta: { roles: ['print_center'], pcFinanceOwnerOnly: true },
           },
         ],
       },
       {
-        path: 'reship-requests',
+        path: 'reship-requests/:id?',
         name: 'reship-requests',
         component: () => import('@/views/reship/ReshipRequestsView.vue'),
+        meta: { roles: ['print_center', 'sub_user'] },
+      },
+      {
+        path: 'support/:id?',
+        name: 'support',
+        component: () => import('@/views/support/SupportTicketsView.vue'),
         meta: { roles: ['print_center', 'sub_user'] },
       },
       {
         path: 'activity-log',
         name: 'activity-log',
         component: () => import('@/views/PrintCenterActivityLogView.vue'),
+        meta: { roles: ['print_center'] },
+      },
+      {
+        path: 'pc-announcements',
+        name: 'pc-announcements',
+        component: () => import('@/views/PrintCenterAnnouncementsView.vue'),
         meta: { roles: ['print_center'] },
       },
 
@@ -290,12 +352,19 @@ router.beforeEach(async (to) => {
   // Role-based access guard — a team member shares every 'sub_user' route
   // (same panel, store-restricted server-side), so it's treated as one here,
   // except the few routes explicitly marked subUserOnly (e.g. managing the
-  // team itself).
+  // team itself). A PC team member shares every 'print_center' route the
+  // same way, except pcOwnerOnly (managing the PC's own team) and
+  // pcFinanceOwnerOnly (Invoices, Item Reports — Balance History stays open).
   if (to.meta.roles && auth.user) {
     if (to.meta.subUserOnly && auth.isTeamMember) {
       return { name: 'dashboard' }
     }
-    const role = auth.user.role === 'team_member' ? 'sub_user' : auth.user.role
+    if ((to.meta.pcOwnerOnly || to.meta.pcFinanceOwnerOnly) && auth.isPcTeamMember) {
+      return { name: 'dashboard' }
+    }
+    const role = auth.user.role === 'team_member' ? 'sub_user'
+      : auth.user.role === 'pc_team_member' ? 'print_center'
+      : auth.user.role
     if (!to.meta.roles.includes(role)) {
       return { name: 'dashboard' }
     }

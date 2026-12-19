@@ -1,5 +1,6 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ordersApi, shippingApi, subUsersApi, productionApi } from '@/api/endpoints'
 import { confirmDialog } from '@/composables/useConfirm'
@@ -7,10 +8,16 @@ import { showToast } from '@/composables/useToast'
 import { carrierMeta } from '@/utils/carriers'
 import iconBuyerNote from '@/assets/icons/buyer-note.png'
 import iconInternalNote from '@/assets/icons/internal-note.png'
+import iconShipmentPreTransit from '@/assets/icons/shipment-pre-transit.png'
+import iconShipmentInTransit from '@/assets/icons/shipment-in-transit.png'
+import iconShipmentDelivered from '@/assets/icons/shipment-delivered.png'
+import MultiSelectFilter from '@/components/ui/MultiSelectFilter.vue'
+import OdometerNumber from '@/components/ui/OdometerNumber.vue'
 
+const { t } = useI18n()
 const route  = useRoute()
 const router = useRouter()
-const MAIN_TABS = ['new_orders', 'ready_for_print', 'in_production', 'completed']
+const MAIN_TABS = ['new_orders', 'ready_for_print', 'in_progress', 'in_production', 'completed']
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -19,6 +26,7 @@ const STATUS_CLS = {
   matching:      'bg-amber-100 text-amber-800',
   ready:         'bg-blue-100 text-blue-800',
   sent_to_print: 'bg-purple-100 text-purple-800',
+  in_progress:   'bg-purple-100 text-purple-800',
   in_production: 'bg-indigo-100 text-indigo-800',
   shipped:       'bg-emerald-100 text-emerald-800',
   delivered:     'bg-emerald-100 text-emerald-800',
@@ -26,31 +34,68 @@ const STATUS_CLS = {
   refunded:      'bg-orange-100 text-orange-700',
 }
 
-const STATUS_LABEL = {
-  new: 'New', matching: 'Matching', ready: 'Ready',
-  sent_to_print: 'Sent to Print', in_production: 'In Production',
-  shipped: 'Shipped', delivered: 'Delivered',
-  cancelled: 'Cancelled', refunded: 'Refunded',
+const STATUS_LABEL = computed(() => ({
+  new: t('printCenterOrders.statusNew'), matching: t('printCenterOrders.statusMatching'), ready: t('printCenterOrders.statusReady'),
+  sent_to_print: t('printCenterOrders.statusSentToPrint'), in_progress: t('printCenterOrders.statusInProgress'), in_production: t('printCenterOrders.statusInProduction'),
+  shipped: t('printCenterOrders.statusShipped'), delivered: t('printCenterOrders.statusDelivered'),
+  cancelled: t('printCenterOrders.statusCancelled'), refunded: t('printCenterOrders.statusRefunded'),
+}))
+
+const ACTIVE_STATUSES = ['new', 'matching', 'ready', 'sent_to_print', 'in_progress', 'in_production']
+
+// New Orders tab only — a tagged order was deliberately held back from print
+// by the sub-user/team member (see OrderTag); surfacing it here gives the PC
+// the same "why isn't this one coming through" visibility the sub-user has.
+const TAG_FILTERS = computed(() => [
+  { key: '',       label: t('printCenterOrders.tagFilterAll') },
+  { key: 'true',   label: t('printCenterOrders.tagFilterTagged') },
+])
+
+// Live-ticking clock for the order-age display — re-evaluated every minute
+// so the header updates without a page reload.
+const nowTick = ref(Date.now())
+let nowTickInterval = null
+
+// Time since the order dropped on the marketplace (order.ordered_at =
+// ShipStation's own orderDate). Color is an urgency cue, not just decoration:
+// green under a day, amber once it's been a full day, red past that.
+function timeSinceOrder(order) {
+  if (!order.ordered_at) return ''
+  const diffMs = nowTick.value - new Date(order.ordered_at).getTime()
+  if (diffMs < 0) return ''
+  const mins  = Math.floor(diffMs / 60000)
+  const hours = Math.floor(mins / 60)
+  const days  = Math.floor(hours / 24)
+  if (days >= 1)  return days === 1 ? t('printCenterOrders.daySingular', { count: days }) : t('printCenterOrders.dayPlural', { count: days })
+  if (hours >= 1) return hours === 1 ? t('printCenterOrders.hourSingular', { count: hours }) : t('printCenterOrders.hourPlural', { count: hours })
+  return mins === 1 ? t('printCenterOrders.minuteSingular', { count: mins }) : t('printCenterOrders.minutePlural', { count: mins })
+}
+
+function timeSinceOrderClass(order) {
+  if (!order.ordered_at) return ''
+  const diffMs = nowTick.value - new Date(order.ordered_at).getTime()
+  const days = Math.floor(diffMs / 3600000 / 24)
+  if (days >= 2) return 'text-red-600'
+  if (days >= 1) return 'text-amber-600'
+  return 'text-emerald-600'
 }
 
 const CHECKER_BG = {
-  backgroundColor: '#c0c0c0',
-  backgroundImage: [
-    'linear-gradient(45deg,#a0a0a0 25%,transparent 25%)',
-    'linear-gradient(-45deg,#a0a0a0 25%,transparent 25%)',
-    'linear-gradient(45deg,transparent 75%,#a0a0a0 75%)',
-    'linear-gradient(-45deg,transparent 75%,#a0a0a0 75%)',
-  ].join(','),
-  backgroundSize: '12px 12px',
-  backgroundPosition: '0 0,0 6px,6px -6px,-6px 0px',
+  backgroundColor: '#049900',
 }
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
-const mainTab       = ref(MAIN_TABS.includes(route.query.tab) ? route.query.tab : 'new_orders')
-const storeFilter   = ref('')
-const subUserFilter = ref('')
-const searchQ       = ref('')
+// 'all' is a virtual tab, not one of the clickable MAIN_TABS — it's only
+// reached via the sidebar's global order search (see Sidebar.vue), and
+// means "every status, ignore the usual tab filter" (see get_queryset()).
+const mainTab       = ref(route.query.tab === 'all' ? 'all' : (MAIN_TABS.includes(route.query.tab) ? route.query.tab : 'new_orders'))
+const storeFilter   = ref([])  // array of store ids — multi-select
+const subUserFilter = ref([])  // array of sub_user ids — multi-select
+const categoryFilter = ref([]) // array of category ids — multi-select
+const productFilter  = ref([]) // array of pc_product ids — multi-select
+const tagFilter      = ref('') // '' | 'true' — New Orders tab only, see TAG_FILTERS
+const searchQ       = ref(mainTab.value === 'all' ? (route.query.search || '') : '')
 const page          = ref(1)
 const PAGE_SIZE_KEY = 'pc_orders_page_size'
 const PAGE_SIZE_OPTIONS = [25, 50, 100]
@@ -60,6 +105,12 @@ if (!PAGE_SIZE_OPTIONS.includes(pageSize.value)) pageSize.value = 100
 const orders     = ref([])
 const totalCount = ref(0)
 const totalItemCount = ref(0)
+
+// Same split as the sub-user Orders page: the count always leads the
+// translated string, so the trailing word can be pulled off without a
+// separate i18n key, letting the leading number roll as an odometer.
+const ordersCountSuffix = computed(() => t('printCenterOrders.ordersCount', { count: totalCount.value }).replace(/^[\d.,\-]+\s*/, ''))
+const itemsCountSuffix  = computed(() => t('printCenterOrders.itemsCountLabel', { count: totalItemCount.value }).replace(/^[\d.,\-]+\s*/, ''))
 const loading    = ref(true)
 const loadError  = ref('')
 
@@ -78,10 +129,13 @@ async function copyWithToast(text, label, event) {
   setTimeout(() => { copyToast.value.visible = false }, 1200)
 }
 function copyOrderNumber(order, event) {
-  copyWithToast(order.external_order_number || order.shipstation_order_number || '', 'Order # copied!', event)
+  copyWithToast(order.external_order_number || order.shipstation_order_number || '', t('printCenterOrders.orderNumberCopied'), event)
 }
 function copyBuyerName(order, event) {
-  copyWithToast(order.ship_to_name || order.customer_name || '', 'Buyer name copied!', event)
+  copyWithToast(order.ship_to_name || order.customer_name || '', t('printCenterOrders.buyerNameCopied'), event)
+}
+function copyTrackingNumber(trackingNumber, event) {
+  copyWithToast(trackingNumber || '', t('printCenterOrders.trackingNumberCopied'), event)
 }
 
 // ── Buyer note / Internal note editing — same action as the seller's Orders
@@ -100,10 +154,10 @@ async function saveBuyerNote(order) {
   try {
     const { data } = await ordersApi.updateNotes(order.id, { buyer_note: buyerNoteDraft.value })
     order.buyer_note = data.buyer_note
-    if (data.shipstation_sync_error) loadError.value = `Saved, but failed to sync to ShipStation: ${data.shipstation_sync_error}`
+    if (data.shipstation_sync_error) loadError.value = t('printCenterOrders.savedButSyncFailed', { error: data.shipstation_sync_error })
     editingBuyerNoteId.value = null
   } catch {
-    loadError.value = 'Failed to save buyer note.'
+    loadError.value = t('printCenterOrders.failedToSaveBuyerNote')
   } finally {
     buyerNoteSaving.value = false
   }
@@ -123,10 +177,10 @@ async function saveInternalNote(order) {
   try {
     const { data } = await ordersApi.updateNotes(order.id, { internal_note: internalNoteDraft.value })
     order.internal_note = data.internal_note
-    if (data.shipstation_sync_error) loadError.value = `Saved, but failed to sync to ShipStation: ${data.shipstation_sync_error}`
+    if (data.shipstation_sync_error) loadError.value = t('printCenterOrders.savedButSyncFailed', { error: data.shipstation_sync_error })
     editingInternalNoteId.value = null
   } catch {
-    loadError.value = 'Failed to save internal note.'
+    loadError.value = t('printCenterOrders.failedToSaveInternalNote')
   } finally {
     internalNoteSaving.value = false
   }
@@ -134,8 +188,10 @@ async function saveInternalNote(order) {
 
 const stores   = ref([])
 const subUsers = ref([])
+const storeOptions   = computed(() => stores.value.map(s => ({ value: s.id, label: `${s.name} (${s.open_order_count ?? 0})` })))
+const subUserOptions = computed(() => subUsers.value.map(su => ({ value: su.id, label: su.full_name || su.email })))
 
-const tabCounts = ref({ new_orders: 0, ready_for_print: 0, in_production: 0, completed: 0 })
+const tabCounts = ref({ new_orders: 0, ready_for_print: 0, in_progress: 0, in_production: 0, completed: 0 })
 
 const zoomedImage = ref('')
 const zoomedImageKind = ref('item') // 'item' (product photo) | 'design' (print artwork)
@@ -177,32 +233,33 @@ async function loadFilters() {
   } catch { subUsers.value = [] }
 }
 
+// Multi-select filters post a comma-joined list of ids — the backend's
+// OrderFilterSet accepts that same format for store/sub_user/category_id/product_id.
+function csv(arr) { return arr.length ? arr.join(',') : '' }
+
 async function loadOrders() {
   loading.value   = true
   loadError.value = ''
   try {
-    const params = { tab: mainTab.value, page: page.value, page_size: pageSize.value }
-    if (storeFilter.value)   params.store    = storeFilter.value
-    if (subUserFilter.value) params.sub_user = subUserFilter.value
-    if (searchQ.value)       params.search   = searchQ.value
-    if (shippingFilter.value) params.shipping_category = shippingFilter.value
+    const params = { tab: mainTab.value, page: page.value, page_size: pageSize.value, ...tabCountParams() }
+    if (mainTab.value === 'new_orders' && tagFilter.value) params.tagged = tagFilter.value
     const { data } = await ordersApi.list(params)
     orders.value     = data.results ?? data
     totalCount.value = data.count      ?? orders.value.length
     totalItemCount.value = data.total_items ?? 0
   } catch (e) {
-    const msg = e?.response?.data?.detail ?? e?.response?.statusText ?? e?.message ?? 'Unknown error'
-    loadError.value = `Failed to load orders: ${msg}`
+    const msg = e?.response?.data?.detail ?? e?.response?.statusText ?? e?.message ?? t('printCenterOrders.unknownError')
+    loadError.value = t('printCenterOrders.failedToLoadOrders', { msg })
   } finally {
     loading.value = false
   }
 }
 
-const SHIPPING_CATEGORIES = [
-  { value: 'standard', label: 'Standard' },
-  { value: 'priority', label: 'Priority' },
-  { value: 'express',  label: 'Express' },
-]
+const SHIPPING_CATEGORIES = computed(() => [
+  { value: 'standard', label: t('printCenterOrders.standardLabel') },
+  { value: 'priority', label: t('printCenterOrders.priorityLabel') },
+  { value: 'express',  label: t('printCenterOrders.expressLabel') },
+])
 const categoryChangingId = ref(null)
 
 // Rush/downgrade the shipping speed for an order — internal only, never changes
@@ -220,7 +277,7 @@ async function changeShippingCategory(order, category) {
     await ordersApi.setShippingCategory(order.id, category)
     await pollForRate(order)
   } catch (e) {
-    loadError.value = e?.response?.data?.detail ?? 'Failed to change the shipping category.'
+    loadError.value = e?.response?.data?.detail ?? t('printCenterOrders.failedToChangeShippingCategory')
     try {
       const { data } = await ordersApi.detail(order.id)
       Object.assign(order, data)
@@ -235,11 +292,17 @@ async function changeShippingCategory(order, category) {
 // ── Batch creation from the Ready for Print queue ──────────────────────────────
 
 const SHEET_LENGTH_OPTIONS = [50, 100, 150, 200, 220, 250, 270, 300, 320, 350, 370, 400]
+// Mirrors apps.production.models.LAYOUT_MODE_CHOICES exactly.
+const LAYOUT_MODE_OPTIONS = computed(() => [
+  { value: 'random', label: t('printCenterOrders.layoutModeRandom') },
+  { value: 'product_aware', label: t('printCenterOrders.layoutModeProductAware') },
+])
 
 const selectedOrders  = ref([])
 const batchNameModal  = ref(false)
 const batchName       = ref('')
 const batchSheetLength = ref(200)
+const batchLayoutMode  = ref('random')
 const batchSettingsOpen   = ref(false)
 const savingBatchDefaults = ref(false)
 const batchCreating   = ref(false)
@@ -249,16 +312,20 @@ async function loadBatchDefaults() {
   try {
     const { data } = await productionApi.getBatchDefaults()
     batchSheetLength.value = data.default_gang_sheet_length_inches
-  } catch { /* keep the built-in fallback (200) */ }
+    batchLayoutMode.value  = data.default_layout_mode || 'random'
+  } catch { /* keep the built-in fallbacks (200, random) */ }
 }
 
 async function saveBatchDefaults() {
   savingBatchDefaults.value = true
   try {
-    await productionApi.saveBatchDefaults({ default_gang_sheet_length_inches: batchSheetLength.value })
+    await productionApi.saveBatchDefaults({
+      default_gang_sheet_length_inches: batchSheetLength.value,
+      default_layout_mode: batchLayoutMode.value,
+    })
     batchSettingsOpen.value = false
   } catch {
-    batchCreateError.value = 'Could not save the default.'
+    batchCreateError.value = t('printCenterOrders.failedToSaveDefault')
   } finally {
     savingBatchDefaults.value = false
   }
@@ -293,6 +360,7 @@ async function createBatchAndProcess() {
       order_ids:           selectedOrders.value,
       name:                batchName.value,
       sheet_length_inches: batchSheetLength.value,
+      layout_mode:         batchLayoutMode.value,
       gang_sheet_dpi:      300,
       margin_inches:       '0.20',
       skip_invalid:        true,   // never block the whole run — problem orders stay queued for later
@@ -302,15 +370,16 @@ async function createBatchAndProcess() {
     batchNameModal.value = false
     selectedOrders.value = []
     await Promise.all([loadOrders(), loadTabCounts(), loadReadyForPrintSummary()])
+    const batchLabel = data.name || `#${data.id}`
     showToast(
-      `Batch "${data.name || `#${data.id}`}" created — labels are being bought now.` +
-      (left ? ` ${left} order(s) with problems were left out and stay in this queue.` : '') +
-      ' See progress on the Production page.',
+      left
+        ? t('printCenterOrders.batchCreatedWithLeftOutToast', { name: batchLabel, left })
+        : t('printCenterOrders.batchCreatedToast', { name: batchLabel }),
       { duration: 5000 },
     )
   } catch (e) {
     const d = e?.response?.data
-    batchCreateError.value = d?.detail ?? 'Failed to create the batch.'
+    batchCreateError.value = d?.detail ?? t('printCenterOrders.failedToCreateBatch')
   } finally {
     batchCreating.value = false
   }
@@ -356,11 +425,11 @@ async function confirmVoid() {
     if (oi !== -1) Object.assign(orders.value[oi], data)
     Object.assign(voidModalOrder.value, data)
     voidModalState.value   = 'success'
-    voidModalMessage.value = `Label voided — $${refundAmount.toFixed(2)} was refunded to the seller.`
+    voidModalMessage.value = t('printCenterOrders.labelVoidedMessage', { amount: refundAmount.toFixed(2) })
     refreshSummaries()
   } catch (e) {
     voidModalState.value   = 'error'
-    voidModalMessage.value = e?.response?.data?.detail || 'Failed to void the label.'
+    voidModalMessage.value = e?.response?.data?.detail || t('printCenterOrders.failedToVoidLabel')
   }
 }
 
@@ -370,6 +439,66 @@ function proceedToCancelFromVoid() {
   const order = voidModalOrder.value
   closeVoidModal()
   openCancelModal(order)
+}
+
+// ── Manual shipment resolution (stuck-shipment detection) ─────────────────
+// Pure notes — never touch billing (see Order.ShipmentResolution). A real
+// panel void (above) already tags 'voided' automatically; these cover a
+// claim filed outside the system, or a label voided outside the panel.
+const resolutionLoadingId = ref(null)
+
+function applyOrderPatch(id, data) {
+  const oi = orders.value.findIndex(o => o.id === id)
+  if (oi !== -1) Object.assign(orders.value[oi], data)
+}
+
+async function markShipmentResolution(order, kind) {
+  if (!(await confirmDialog({
+    title: kind === 'claimed' ? t('printCenterOrders.markClaimedConfirmTitle') : t('printCenterOrders.markVoidedConfirmTitle'),
+    message: kind === 'claimed' ? t('printCenterOrders.markClaimedConfirmMessage') : t('printCenterOrders.markVoidedConfirmMessage'),
+  }))) return
+  resolutionLoadingId.value = order.id
+  try {
+    const { data } = kind === 'claimed' ? await ordersApi.markClaimed(order.id) : await ordersApi.markVoided(order.id)
+    applyOrderPatch(order.id, data)
+    showToast(kind === 'claimed' ? t('printCenterOrders.markedClaimedToast') : t('printCenterOrders.markedVoidedToast'))
+  } catch (e) {
+    showToast(e?.response?.data?.detail || t('printCenterOrders.failedToMarkResolution'), { type: 'error' })
+  } finally {
+    resolutionLoadingId.value = null
+  }
+}
+
+async function undoShipmentResolution(order) {
+  resolutionLoadingId.value = order.id
+  try {
+    const { data } = await ordersApi.clearShipmentResolution(order.id)
+    applyOrderPatch(order.id, data)
+    showToast(t('printCenterOrders.resolutionClearedToast'))
+  } catch (e) {
+    showToast(e?.response?.data?.detail || t('printCenterOrders.failedToMarkResolution'), { type: 'error' })
+  } finally {
+    resolutionLoadingId.value = null
+  }
+}
+
+const SHIPMENT_STATUS_BADGE_CLASS = {
+  pre_transit: 'text-orange-600',
+  in_transit:  'text-blue-600',
+  delivered:   'text-emerald-600',
+  exception:   'text-red-600',
+  unknown:     'text-text-muted',
+}
+
+const SHIPMENT_STATUS_ICON = {
+  pre_transit: iconShipmentPreTransit,
+  in_transit:  iconShipmentInTransit,
+  delivered:   iconShipmentDelivered,
+}
+
+function shipmentStatusLabel(status) {
+  return SHIPMENT_STATUS_OPTIONS.value.find(o => o.value === status)?.label
+    ?? t('printCenterOrders.shipmentStatusUnknown')
 }
 function proceedToBuyLabelFromVoid() {
   const order = voidModalOrder.value
@@ -394,11 +523,11 @@ async function confirmCancel() {
   try {
     await ordersApi.cancel(cancelModalOrder.value.id)
     cancelModalState.value   = 'success'
-    cancelModalMessage.value = 'Order cancelled — the remaining charge was refunded to the seller.'
+    cancelModalMessage.value = t('printCenterOrders.orderCancelledMessage')
     await Promise.all([loadOrders(), refreshSummaries()])
   } catch (e) {
     cancelModalState.value   = 'error'
-    cancelModalMessage.value = e?.response?.data?.detail || 'Failed to cancel the order.'
+    cancelModalMessage.value = e?.response?.data?.detail || t('printCenterOrders.failedToCancelOrder')
   }
 }
 
@@ -424,7 +553,7 @@ async function saveAddressEdit(order) {
     const { data } = await ordersApi.pcUpdateAddress(order.id, { ...addressForm.value, skip_reselect: true })
     Object.assign(order, data)
   } catch (e) {
-    addressError.value = { ...addressError.value, [order.id]: e?.response?.data?.detail || 'Failed to update the address.' }
+    addressError.value = { ...addressError.value, [order.id]: e?.response?.data?.detail || t('printCenterOrders.failedToUpdateAddress') }
   } finally {
     addressSaving.value = false
   }
@@ -559,7 +688,7 @@ async function saveWeightEdit(order) {
     const { data } = await ordersApi.setShippingOverride(order.id, payload)
     Object.assign(order, data)
   } catch (e) {
-    weightError.value = { ...weightError.value, [order.id]: e?.response?.data?.detail || 'Failed to update weight/dimensions.' }
+    weightError.value = { ...weightError.value, [order.id]: e?.response?.data?.detail || t('printCenterOrders.failedToUpdateWeightDims') }
   } finally {
     weightSaving.value = false
   }
@@ -631,7 +760,7 @@ async function fetchRate(order) {
       await ordersApi.setShippingCategory(order.id, buyLabelCategoryForm.value, { skip_reselect: true })
       order.shipping_category = buyLabelCategoryForm.value
     } catch (e) {
-      buyLabelError.value = { ...buyLabelError.value, [order.id]: e?.response?.data?.detail || 'Failed to set shipping category.' }
+      buyLabelError.value = { ...buyLabelError.value, [order.id]: e?.response?.data?.detail || t('printCenterOrders.failedToSetShippingCategory') }
       return
     }
   }
@@ -646,7 +775,7 @@ async function fetchRate(order) {
     const oi = orders.value.findIndex(o => o.id === order.id)
     if (oi !== -1 && orders.value[oi] !== order) Object.assign(orders.value[oi], data)
   } catch (e) {
-    buyLabelError.value = { ...buyLabelError.value, [order.id]: e?.response?.data?.detail || 'Failed to fetch a rate.' }
+    buyLabelError.value = { ...buyLabelError.value, [order.id]: e?.response?.data?.detail || t('printCenterOrders.failedToFetchRate') }
   } finally {
     rateRefreshing.value = { ...rateRefreshing.value, [order.id]: false }
   }
@@ -661,17 +790,25 @@ async function buyLabel(order) {
     refreshSummaries()
     buyLabelModalOrder.value = null
   } catch (e) {
-    buyLabelError.value = { ...buyLabelError.value, [order.id]: e?.response?.data?.detail || 'Failed to buy the label.' }
+    buyLabelError.value = { ...buyLabelError.value, [order.id]: e?.response?.data?.detail || t('printCenterOrders.failedToBuyLabel') }
   } finally {
     buyLabelLoadingId.value = null
   }
 }
 
+// Every active filter, shared by the order list, tab badges, the "Ready for
+// Print" running total, the Show Details breakdown panel, and the Supply
+// List PDF — so they always agree on what's currently in view.
 function tabCountParams() {
   const params = {}
-  if (storeFilter.value)   params.store    = storeFilter.value
-  if (subUserFilter.value) params.sub_user = subUserFilter.value
-  if (searchQ.value)       params.search   = searchQ.value
+  if (storeFilter.value.length)    params.store             = csv(storeFilter.value)
+  if (subUserFilter.value.length)  params.sub_user          = csv(subUserFilter.value)
+  if (categoryFilter.value.length) params.category_id       = csv(categoryFilter.value)
+  if (productFilter.value.length)  params.product_id        = csv(productFilter.value)
+  if (shippingFilter.value.length) params.shipping_category = csv(shippingFilter.value)
+  if (searchQ.value)               params.search            = searchQ.value
+  if (shipmentStatusFilter.value)  params.shipment_status    = shipmentStatusFilter.value
+  if (claimOrVoidFilter.value)     params.claim_or_void      = 'true'
   return params
 }
 
@@ -706,7 +843,7 @@ const expandedProductIds = ref(new Set())
 const breakdownCategoryTotals = computed(() => {
   const byCategory = {}
   for (const p of breakdownData.value) {
-    const name = p.category_name || 'Uncategorized'
+    const name = p.category_name || t('printCenterOrders.uncategorizedLabel')
     const bucket = byCategory[name] || (byCategory[name] = { name, quantity: 0, cost: 0 })
     bucket.quantity += p.total_quantity
     bucket.cost += Number(p.total_cost || 0)
@@ -714,6 +851,47 @@ const breakdownCategoryTotals = computed(() => {
   return Object.values(byCategory).sort((a, b) => b.quantity - a.quantity)
 })
 
+// Category/product filter dropdown options — NOT the same data as the Show
+// Details panel: this one deliberately leaves category_id/product_id out of
+// its own request (store/sub_user/search/shipping still apply), or picking a
+// category would immediately narrow the product list down to itself and a
+// product selection would wipe out every other option. filterProductOptions
+// still narrows client-side by the selected category — that's safe, it's
+// just not round-tripped through the server.
+const filterOptionsData = ref([])
+
+async function loadFilterOptions() {
+  if (!BREAKDOWN_TABS.includes(mainTab.value)) { filterOptionsData.value = []; return }
+  try {
+    const params = { tab: mainTab.value }
+    if (storeFilter.value.length)    params.store             = csv(storeFilter.value)
+    if (subUserFilter.value.length)  params.sub_user          = csv(subUserFilter.value)
+    if (shippingFilter.value.length) params.shipping_category = csv(shippingFilter.value)
+    if (searchQ.value)               params.search            = searchQ.value
+    const { data } = await ordersApi.productBreakdown(params)
+    filterOptionsData.value = data || []
+  } catch {
+    filterOptionsData.value = []
+  }
+}
+
+const filterCategoryOptions = computed(() => {
+  const seen = new Map()
+  for (const p of filterOptionsData.value) {
+    if (p.category_id != null && !seen.has(p.category_id)) seen.set(p.category_id, p.category_name)
+  }
+  return Array.from(seen, ([id, name]) => ({ value: id, label: name })).sort((a, b) => a.label.localeCompare(b.label))
+})
+const filterProductOptions = computed(() => {
+  return filterOptionsData.value
+    .filter(p => !categoryFilter.value.length || categoryFilter.value.includes(p.category_id))
+    .map(p => ({ value: p.pc_product_id, label: p.product_name }))
+    .sort((a, b) => a.label.localeCompare(b.label))
+})
+
+// Show Details panel — reflects every active filter (including category/
+// product themselves), since its whole point is "what's actually in the
+// filtered view right now".
 async function loadBreakdown() {
   if (!BREAKDOWN_TABS.includes(mainTab.value)) return
   breakdownLoading.value = true
@@ -752,7 +930,7 @@ async function downloadBreakdownPdf() {
     link.click()
     URL.revokeObjectURL(url)
   } catch {
-    loadError.value = 'Failed to generate PDF.'
+    loadError.value = t('printCenterOrders.failedToGeneratePdf')
   } finally {
     breakdownPdfDownloading.value = false
   }
@@ -761,10 +939,40 @@ async function downloadBreakdownPdf() {
 function refreshSummaries() {
   loadTabCounts()
   loadReadyForPrintSummary()
-  if (breakdownOpen.value) loadBreakdown()
+  // Always fetched (not just when the "Show Details" panel is open) — the
+  // category/product filter dropdowns below read their options from this
+  // same data, so they need it up front.
+  loadBreakdown()
+  loadFilterOptions()
 }
 
-onMounted(() => { loadFilters(); loadOrders(); refreshSummaries() })
+onMounted(() => {
+  loadFilters(); loadOrders(); refreshSummaries()
+  nowTickInterval = setInterval(() => { nowTick.value = Date.now() }, 60000)
+})
+onUnmounted(() => { if (nowTickInterval) clearInterval(nowTickInterval) })
+
+// Landing here again from the sidebar's global search while already on this
+// page reuses the same component instance (same route, only the query
+// changes) — the refs above only read route.query once at setup, so without
+// this watcher a second global search wouldn't do anything until some other
+// action happened to reload the list.
+watch(() => route.query, (q) => {
+  if (q.tab === 'all') {
+    mainTab.value = 'all'
+    searchQ.value = q.search || ''
+  } else if (mainTab.value !== 'all') {
+    return
+  } else {
+    // Navigated away from "all" mode (e.g. the sidebar's own clear button)
+    // without going through this page's own tab buttons/Clear Filters —
+    // snap back to the default tab instead of staying stuck on stale results.
+    mainTab.value = 'new_orders'
+    searchQ.value = ''
+  }
+  page.value = 1
+  loadOrders(); loadTabCounts(); loadFilterOptions()
+})
 
 function setMainTab(t) {
   mainTab.value = t
@@ -772,13 +980,65 @@ function setMainTab(t) {
   selectedOrders.value = []
   breakdownOpen.value = false
   expandedProductIds.value = new Set()
+  tagFilter.value = ''
+  shipmentStatusFilter.value = ''
+  claimOrVoidFilter.value = false
   router.replace({ query: { ...route.query, tab: t } })
   loadOrders()
+  loadBreakdown()
+  loadFilterOptions()
 }
+function setTagFilter(f) { tagFilter.value = f; page.value = 1; loadOrders() }
 function setStore(s)    { storeFilter.value = s; page.value = 1; loadOrders(); refreshSummaries() }
 function setSubUser(s)  { subUserFilter.value = s; page.value = 1; loadOrders(); refreshSummaries() }
+function setCategoryFilter(c) {
+  categoryFilter.value = c
+  productFilter.value  = []   // a product picked under the old category set may not exist in the new one
+  page.value = 1
+  loadOrders()
+  // Tab badges / running total / Show Details should all reflect it too —
+  // but not loadFilterOptions(): the dropdown option lists deliberately
+  // don't round-trip category_id/product_id (see loadFilterOptions).
+  loadTabCounts()
+  loadReadyForPrintSummary()
+  loadBreakdown()
+}
+function setProductFilter(p) {
+  productFilter.value = p
+  page.value = 1
+  loadOrders()
+  loadTabCounts()
+  loadReadyForPrintSummary()
+  loadBreakdown()
+}
 function doSearch()     { page.value = 1; loadOrders(); refreshSummaries() }
-function clearSearch()  { searchQ.value = ''; doSearch() }
+
+const anyFilterActive = computed(() =>
+  storeFilter.value.length || subUserFilter.value.length || categoryFilter.value.length ||
+  productFilter.value.length || shippingFilter.value.length || searchQ.value ||
+  shipmentStatusFilter.value || claimOrVoidFilter.value
+)
+function clearAllFilters() {
+  storeFilter.value    = []
+  subUserFilter.value  = []
+  categoryFilter.value = []
+  productFilter.value  = []
+  shippingFilter.value = []
+  searchQ.value = ''
+  shipmentStatusFilter.value = ''
+  claimOrVoidFilter.value = false
+  page.value = 1
+  // Exiting the sidebar's global "all statuses" search this way, not just
+  // clearing its term, otherwise the "All Search Results" banner (and the
+  // tab=all/search querystring, which the route-query watcher would
+  // otherwise restore) stick around with nothing in them.
+  if (mainTab.value === 'all') {
+    mainTab.value = 'new_orders'
+    router.replace({ query: {} })
+  }
+  loadOrders()
+  refreshSummaries()
+}
 
 let searchDebounceTimer = null
 watch(searchQ, () => {
@@ -798,11 +1058,11 @@ function setPageSize(n) {
 
 // ── Sorting ──────────────────────────────────────────────────────────────────
 
-const SORT_OPTIONS = [
-  { key: 'newest', label: 'Newest' },
-  { key: 'oldest', label: 'Oldest' },
-  { key: 'status', label: 'Status' },
-]
+const SORT_OPTIONS = computed(() => [
+  { key: 'newest', label: t('printCenterOrders.sortNewest') },
+  { key: 'oldest', label: t('printCenterOrders.sortOldest') },
+  { key: 'status', label: t('printCenterOrders.sortStatus') },
+])
 const sortBy = ref('newest')
 
 function statusPriority(o) {
@@ -864,35 +1124,47 @@ function setSortBy(key) {
   sortMenuOpen.value = false
 }
 
-const SHIPPING_FILTER_OPTIONS = [
-  { key: 'expedited', label: 'Expedited' },
-  { key: '',          label: 'All' },
-]
-const shippingFilter      = ref('')
-const shippingFilterMenuOpen  = ref(false)
-const shippingFilterMenuStyle = ref({})
+const SHIPPING_FILTER_OPTIONS = computed(() => [
+  { value: 'standard',   label: t('printCenterOrders.standardLabel') },
+  { value: 'priority',   label: t('printCenterOrders.priorityLabel') },
+  { value: 'express',    label: t('printCenterOrders.expressLabel') },
+  { value: 'media_mail', label: t('printCenterOrders.mediaMailLabel') },
+])
+const shippingFilter = ref([])  // array of shipping categories — multi-select
 
-function toggleShippingFilterMenu(event) {
-  if (shippingFilterMenuOpen.value) { shippingFilterMenuOpen.value = false; return }
-  const rect = event.currentTarget.getBoundingClientRect()
-  shippingFilterMenuStyle.value = {
-    top:   dropdownTop(rect, 140),
-    right: `${document.documentElement.clientWidth - rect.right}px`,
-    width: '180px',
-  }
-  shippingFilterMenuOpen.value = true
-  sortMenuOpen.value = false
+function setShippingFilter(v) {
+  shippingFilter.value = v
+  page.value = 1
+  loadOrders()
+  refreshSummaries()
 }
 
-function setShippingFilter(key) {
-  shippingFilter.value = key
-  shippingFilterMenuOpen.value = false
+// ── Shipment tracking filter (Completed tab only) — see Order.shipment_status
+// / the stuck-shipment detection feature. Reset whenever another tab is picked
+// (same scoping as tagFilter above).
+const SHIPMENT_STATUS_OPTIONS = computed(() => [
+  { value: 'pre_transit', label: t('printCenterOrders.shipmentStatusPreTransit') },
+  { value: 'in_transit',  label: t('printCenterOrders.shipmentStatusInTransit') },
+  { value: 'delivered',   label: t('printCenterOrders.shipmentStatusDelivered') },
+  { value: 'exception',   label: t('printCenterOrders.shipmentStatusException') },
+])
+const shipmentStatusFilter = ref('')   // '' | pre_transit | in_transit | delivered | exception
+const claimOrVoidFilter    = ref(false)
+
+function setShipmentStatusFilter(v) {
+  shipmentStatusFilter.value = v
+  page.value = 1
+  loadOrders()
+}
+
+function toggleClaimOrVoidFilter() {
+  claimOrVoidFilter.value = !claimOrVoidFilter.value
   page.value = 1
   loadOrders()
 }
 
 function dateLabel(key) {
-  if (key === '0000-00-00') return 'Unknown Date'
+  if (key === '0000-00-00') return t('printCenterOrders.unknownDate')
   return new Date(key + 'T12:00:00').toLocaleDateString('en-US', {
     weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
   })
@@ -928,6 +1200,39 @@ function isUrl(v) {
 // already knows exactly which option names are the store's saved variation
 // axes and sends only the genuine extras as item.extra_options — no
 // client-side keyword guessing needed.
+// Matched designs always first, regardless of print area — so a non-matched
+// design (e.g. still scoped to the wrong color) never gets mistaken for the
+// one that's actually in effect. Within each group, keep the product's own
+// print-area order (Front, Back, Pocket, Neck, Left/Right Sleeve, ...).
+function _areaOrderIndex(item, areaName) {
+  const idx = (item.available_print_areas || []).findIndex(a => a.name === areaName)
+  return idx >= 0 ? idx : (item.available_print_areas?.length || 0)
+}
+// "Back" always lands in the 2nd slot of its matched/unmatched group — never
+// wherever its catalog print-area order would otherwise place it (e.g.
+// Back+Pocket, Back+Neck, Back+Sleeve all show Back second, not first).
+function _forceBackToSecond(arr, start, end) {
+  if (end - start < 2) return
+  const backIdx = arr.findIndex(
+    (d, i) => i >= start && i < end && (d.print_area_name || '').trim().toLowerCase() === 'back',
+  )
+  if (backIdx === -1 || backIdx === start + 1) return
+  const [back] = arr.splice(backIdx, 1)
+  arr.splice(start + 1, 0, back)
+}
+
+function sortedDesigns(item) {
+  const sorted = [...(item.designs || [])].sort((a, b) => {
+    const matchedDiff = (b.is_matched ? 1 : 0) - (a.is_matched ? 1 : 0)
+    if (matchedDiff !== 0) return matchedDiff
+    return _areaOrderIndex(item, a.print_area_name) - _areaOrderIndex(item, b.print_area_name)
+  })
+  const matchedCount = sorted.filter(d => d.is_matched).length
+  _forceBackToSecond(sorted, 0, matchedCount)
+  _forceBackToSecond(sorted, matchedCount, sorted.length)
+  return sorted
+}
+
 function personalizationEntries(item) {
   // Unmatched items already show every raw option generically (see the
   // formatOptions loop above) — only add the extras here once matched, or
@@ -935,7 +1240,7 @@ function personalizationEntries(item) {
   const extra = item.is_matched
     ? Object.entries(item.extra_options || {}).map(([key, value]) => ({ key, value }))
     : []
-  return item.personalization ? [{ key: 'Personalization', value: item.personalization }, ...extra] : extra
+  return item.personalization ? [{ key: t('printCenterOrders.personalizationLabel'), value: item.personalization }, ...extra] : extra
 }
 
 function splitTitle(title) {
@@ -955,15 +1260,6 @@ function splitTitle(title) {
 <template>
   <div class="space-y-4">
 
-    <!-- Header -->
-    <div class="flex items-center justify-between">
-      <h1 class="text-2xl font-bold tracking-tight">Orders</h1>
-      <div class="flex items-center gap-3">
-        <span class="text-sm font-semibold text-text-primary">{{ totalCount }} orders</span>
-        <span class="text-sm text-text-muted">· {{ totalItemCount }} items</span>
-      </div>
-    </div>
-
     <!-- Error -->
     <div v-if="loadError"
       class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 flex justify-between">
@@ -972,14 +1268,23 @@ function splitTitle(title) {
     </div>
 
 
+    <!-- Global search results — reached via the sidebar's order search, every
+         status at once, exit by clicking any tab below. -->
+    <div v-if="mainTab === 'all'" class="flex items-center justify-between">
+      <div class="text-sm text-text-secondary">
+        {{ t('printCenterOrders.allSearchResultsFor') }} <span class="font-semibold text-text-primary">"{{ searchQ }}"</span>
+      </div>
+    </div>
+
     <!-- Main tabs -->
-    <div class="flex border-b border-card-border">
+    <div class="flex items-center justify-between border-b border-card-border">
+      <div class="flex">
       <button @click="setMainTab('new_orders')"
         class="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold border-b-2 transition"
         :class="mainTab === 'new_orders'
           ? 'border-accent text-accent'
           : 'border-transparent text-text-secondary hover:text-text-primary'">
-        New Orders
+        {{ t('printCenterOrders.newOrdersTab') }}
         <span v-if="tabCounts.new_orders" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none"
           :class="mainTab === 'new_orders' ? 'bg-accent text-white' : 'bg-gray-200 text-text-secondary'">
           {{ tabCounts.new_orders }}
@@ -990,10 +1295,21 @@ function splitTitle(title) {
         :class="mainTab === 'ready_for_print'
           ? 'border-accent text-accent'
           : 'border-transparent text-text-secondary hover:text-text-primary'">
-        Ready for Print
+        {{ t('printCenterOrders.readyForPrintTab') }}
         <span v-if="tabCounts.ready_for_print" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none"
           :class="mainTab === 'ready_for_print' ? 'bg-accent text-white' : 'bg-gray-200 text-text-secondary'">
           {{ tabCounts.ready_for_print }}
+        </span>
+      </button>
+      <button @click="setMainTab('in_progress')"
+        class="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold border-b-2 transition"
+        :class="mainTab === 'in_progress'
+          ? 'border-accent text-accent'
+          : 'border-transparent text-text-secondary hover:text-text-primary'">
+        {{ t('printCenterOrders.inProgressTab') }}
+        <span v-if="tabCounts.in_progress" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none"
+          :class="mainTab === 'in_progress' ? 'bg-accent text-white' : 'bg-gray-200 text-text-secondary'">
+          {{ tabCounts.in_progress }}
         </span>
       </button>
       <button @click="setMainTab('in_production')"
@@ -1001,7 +1317,7 @@ function splitTitle(title) {
         :class="mainTab === 'in_production'
           ? 'border-accent text-accent'
           : 'border-transparent text-text-secondary hover:text-text-primary'">
-        In Production
+        {{ t('printCenterOrders.inProductionTab') }}
         <span v-if="tabCounts.in_production" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none"
           :class="mainTab === 'in_production' ? 'bg-accent text-white' : 'bg-gray-200 text-text-secondary'">
           {{ tabCounts.in_production }}
@@ -1012,11 +1328,28 @@ function splitTitle(title) {
         :class="mainTab === 'completed'
           ? 'border-accent text-accent'
           : 'border-transparent text-text-secondary hover:text-text-primary'">
-        Completed
+        {{ t('printCenterOrders.completedTab') }}
         <span v-if="tabCounts.completed" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none"
           :class="mainTab === 'completed' ? 'bg-accent text-white' : 'bg-gray-200 text-text-secondary'">
           {{ tabCounts.completed }}
         </span>
+      </button>
+      </div>
+
+      <div class="flex items-center gap-3 pr-1 shrink-0">
+        <span class="text-base font-semibold text-text-primary"><OdometerNumber :value="totalCount" /> {{ ordersCountSuffix }}</span>
+        <span class="text-base text-text-muted">· <OdometerNumber :value="totalItemCount" /> {{ itemsCountSuffix }}</span>
+      </div>
+    </div>
+
+    <!-- Tag filter (New Orders tab only) -->
+    <div v-if="mainTab === 'new_orders'" class="card px-3 py-2 flex gap-1 overflow-x-auto">
+      <button v-for="f in TAG_FILTERS" :key="f.key" @click="setTagFilter(f.key)"
+        class="shrink-0 py-1.5 px-3 rounded-lg text-sm font-medium transition"
+        :class="tagFilter === f.key
+          ? 'bg-accent text-white'
+          : 'hover:bg-sidebar-bg text-text-secondary'">
+        {{ f.label }}
       </button>
     </div>
 
@@ -1029,20 +1362,20 @@ function splitTitle(title) {
           <input type="checkbox" class="accent-accent"
             :checked="orders.length > 0 && selectedOrders.length === orders.length"
             @change="selectAllOrders" />
-          Select all
+          {{ t('printCenterOrders.selectAllLabel') }}
         </label>
         <span class="text-sm text-text-secondary">
-          {{ readyForPrintSummary.count }} order{{ readyForPrintSummary.count === 1 ? '' : 's' }} queued
+          {{ readyForPrintSummary.count === 1 ? t('printCenterOrders.orderQueuedSingular', { count: readyForPrintSummary.count }) : t('printCenterOrders.orderQueuedPlural', { count: readyForPrintSummary.count }) }}
         </span>
       </div>
       <div class="flex items-center gap-3">
         <span class="text-sm">
-          <span class="text-text-muted font-semibold">Total</span>
+          <span class="text-text-muted font-semibold">{{ t('printCenterOrders.totalLabel') }}</span>
           <span class="font-bold text-blue-600 tabular-nums ml-1.5">${{ Number(readyForPrintSummary.total || 0).toFixed(2) }}</span>
         </span>
         <button v-if="selectedOrders.length" @click="openBatchNameModal"
           class="btn-primary text-sm py-1.5 px-3">
-          Create Batch &amp; Process ({{ selectedOrders.length }})
+          {{ t('printCenterOrders.createBatchButton', { count: selectedOrders.length }) }}
         </button>
       </div>
     </div>
@@ -1051,7 +1384,7 @@ function splitTitle(title) {
     <div v-if="BREAKDOWN_TABS.includes(mainTab)" class="flex justify-end">
       <button @click="toggleBreakdown"
         class="flex items-center gap-1 text-sm text-accent font-semibold hover:underline">
-        {{ breakdownOpen ? 'Hide Details' : 'Show Details' }}
+        {{ breakdownOpen ? t('printCenterOrders.hideDetailsButton') : t('printCenterOrders.showDetailsButton') }}
         <span class="text-xs">{{ breakdownOpen ? '▴' : '▾' }}</span>
       </button>
     </div>
@@ -1061,12 +1394,12 @@ function splitTitle(title) {
       <div v-if="mainTab === 'in_production' && breakdownData.length" class="flex justify-end mb-3">
         <button @click="downloadBreakdownPdf" :disabled="breakdownPdfDownloading"
           class="btn-secondary text-xs py-1.5 px-3 disabled:opacity-50">
-          {{ breakdownPdfDownloading ? 'Generating…' : '📦 Create Supply List' }}
+          {{ breakdownPdfDownloading ? t('printCenterOrders.generatingEllipsis') : t('printCenterOrders.createSupplyListButton') }}
         </button>
       </div>
-      <div v-if="breakdownLoading" class="text-sm text-text-secondary text-center py-6">Loading…</div>
+      <div v-if="breakdownLoading" class="text-sm text-text-secondary text-center py-6">{{ t('common.loading') }}</div>
       <div v-else-if="!breakdownData.length" class="text-sm text-text-secondary text-center py-6">
-        No items in this status.
+        {{ t('printCenterOrders.noItemsInStatus') }}
       </div>
       <div v-else class="flex flex-wrap gap-3">
         <div v-for="cat in breakdownCategoryTotals" :key="cat.name"
@@ -1083,7 +1416,7 @@ function splitTitle(title) {
           class="rounded-xl border border-card-border overflow-hidden w-40 shrink-0 cursor-pointer select-none hover:border-accent transition">
           <div class="aspect-square bg-gray-50 flex items-center justify-center overflow-hidden">
             <img v-if="p.image_url" :src="p.image_url" :alt="p.product_name" class="w-full h-full object-cover" />
-            <span v-else class="text-text-muted text-xs">No image</span>
+            <span v-else class="text-text-muted text-xs">{{ t('printCenterOrders.noImageLabel') }}</span>
           </div>
           <div class="p-2 text-center">
             <div class="text-xs font-semibold text-text-primary leading-tight line-clamp-2">{{ p.product_name }}</div>
@@ -1106,43 +1439,46 @@ function splitTitle(title) {
     <!-- Filters (left) + Sort/page size (right) — opposite ends of one row -->
     <div class="flex items-center justify-between gap-2">
       <div class="flex gap-2">
-        <select :value="storeFilter" @change="setStore($event.target.value)"
-          class="rounded-lg border border-card-border px-3 py-2 text-sm bg-white text-text-primary">
-          <option value="">All Stores</option>
-          <option v-for="s in stores" :key="s.id" :value="s.id">{{ s.name }} ({{ s.open_order_count ?? 0 }})</option>
+        <MultiSelectFilter :options="storeOptions" :model-value="storeFilter" :all-label="t('printCenterOrders.allStoresLabel')" @update:model-value="setStore" />
+        <MultiSelectFilter :options="subUserOptions" :model-value="subUserFilter" :all-label="t('printCenterOrders.allSellersLabel')" @update:model-value="setSubUser" />
+        <MultiSelectFilter v-if="BREAKDOWN_TABS.includes(mainTab)" :options="filterCategoryOptions" :model-value="categoryFilter" :all-label="t('printCenterOrders.allCategoriesLabel')" @update:model-value="setCategoryFilter" />
+        <MultiSelectFilter v-if="BREAKDOWN_TABS.includes(mainTab)" :options="filterProductOptions" :model-value="productFilter" :all-label="t('printCenterOrders.allProductsLabel')" @update:model-value="setProductFilter" />
+        <select v-if="mainTab === 'completed'" :value="shipmentStatusFilter"
+          @change="setShipmentStatusFilter($event.target.value)"
+          class="rounded-lg border border-card-border px-3 py-2 text-sm font-medium bg-white text-text-primary">
+          <option value="">{{ t('printCenterOrders.allShipmentStatusLabel') }}</option>
+          <option v-for="o in SHIPMENT_STATUS_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
-        <select :value="subUserFilter" @change="setSubUser($event.target.value)"
-          class="rounded-lg border border-card-border px-3 py-2 text-sm bg-white text-text-primary">
-          <option value="">All Sellers</option>
-          <option v-for="su in subUsers" :key="su.id" :value="su.id">{{ su.full_name || su.email }}</option>
-        </select>
+        <button v-if="mainTab === 'completed'" @click="toggleClaimOrVoidFilter"
+          class="shrink-0 text-sm font-semibold px-3 py-2 rounded-lg border transition"
+          :class="claimOrVoidFilter
+            ? 'bg-amber-500 border-amber-500 text-white'
+            : 'border-card-border text-text-primary hover:bg-amber-50'"
+          :title="t('printCenterOrders.claimOrVoidTooltip')">
+          {{ t('printCenterOrders.claimOrVoidFilterLabel') }}
+        </button>
         <div class="flex items-center gap-1.5">
           <input v-model="searchQ" @keyup.enter="doSearch"
             :size="Math.max((searchQ?.length || 0) + 4, 28)"
-            placeholder="Search by order # or customer…"
+            :placeholder="t('printCenterOrders.searchPlaceholder')"
             class="rounded-lg border border-card-border px-3 py-2 text-sm" />
-          <button v-if="searchQ" @click="clearSearch"
-            class="shrink-0 text-xs font-medium text-text-muted hover:text-text-primary px-2.5 py-2 rounded-lg border border-card-border hover:bg-sidebar-bg transition">
-            Clear all
-          </button>
         </div>
+        <button v-if="anyFilterActive" @click="clearAllFilters"
+          class="shrink-0 text-xs font-semibold text-text-primary hover:text-white px-2.5 py-2 rounded-lg border border-card-border hover:bg-red-500 hover:border-red-500 transition">
+          {{ t('printCenterOrders.clearFiltersButton') }}
+        </button>
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
-        <div class="rounded-lg border px-4 py-1.5"
-          :class="shippingFilter ? 'border-[#ffcf68] bg-[#ffcf68]/20' : 'border-card-border bg-white'">
-          <button @click="toggleShippingFilterMenu($event)" class="flex items-center gap-1.5 text-base text-text-primary">
-            Shipping: {{ SHIPPING_FILTER_OPTIONS.find(o => o.key === shippingFilter)?.label }} <span class="text-text-muted text-sm">▾</span>
-          </button>
-        </div>
+        <MultiSelectFilter :options="SHIPPING_FILTER_OPTIONS" :model-value="shippingFilter" :all-label="t('printCenterOrders.allShippingLabel')" :searchable="false" @update:model-value="setShippingFilter" />
         <div class="rounded-lg border border-card-border bg-white px-4 py-1.5">
-          <button @click="toggleSortMenu($event)" class="flex items-center gap-1.5 text-base text-text-primary">
-            Sort: {{ SORT_OPTIONS.find(o => o.key === sortBy)?.label }} <span class="text-text-muted text-sm">▾</span>
+          <button @click="toggleSortMenu($event)" class="flex items-center gap-1.5 text-base font-medium text-text-primary">
+            {{ t('printCenterOrders.sortPrefix') }} {{ SORT_OPTIONS.find(o => o.key === sortBy)?.label }} <span class="text-text-muted text-sm">▾</span>
           </button>
         </div>
         <select :value="pageSize" @change="setPageSize(Number($event.target.value))"
-          class="rounded-lg border border-card-border px-3 py-1.5 text-base bg-white text-text-primary">
-          <option v-for="n in PAGE_SIZE_OPTIONS" :key="n" :value="n">{{ n }} orders</option>
+          class="rounded-lg border border-card-border px-3 py-1.5 text-base font-medium bg-white text-text-primary">
+          <option v-for="n in PAGE_SIZE_OPTIONS" :key="n" :value="n">{{ t('printCenterOrders.ordersCount', { count: n }) }}</option>
         </select>
       </div>
     </div>
@@ -1155,10 +1491,12 @@ function splitTitle(title) {
     <!-- Empty -->
     <div v-else-if="!orders.length"
       class="card p-12 text-center text-text-secondary text-sm">
-      <span v-if="mainTab === 'new_orders'">No new orders.</span>
-      <span v-else-if="mainTab === 'ready_for_print'">No orders waiting to start production.</span>
-      <span v-else-if="mainTab === 'in_production'">No orders in production.</span>
-      <span v-else>No completed orders.</span>
+      <span v-if="mainTab === 'all'">{{ t('printCenterOrders.noOrdersMatchSearch', { search: searchQ }) }}</span>
+      <span v-else-if="mainTab === 'new_orders'">{{ t('printCenterOrders.noNewOrders') }}</span>
+      <span v-else-if="mainTab === 'ready_for_print'">{{ t('printCenterOrders.noOrdersReadyForPrint') }}</span>
+      <span v-else-if="mainTab === 'in_progress'">{{ t('printCenterOrders.noOrdersInProgress') }}</span>
+      <span v-else-if="mainTab === 'in_production'">{{ t('printCenterOrders.noOrdersInProduction') }}</span>
+      <span v-else>{{ t('printCenterOrders.noCompletedOrders') }}</span>
     </div>
 
     <!-- Orders grouped by date -->
@@ -1168,7 +1506,7 @@ function splitTitle(title) {
         <!-- Date separator -->
         <div v-if="group.key !== 'status'" class="flex items-center gap-3 pt-2">
           <span class="text-[11px] font-bold text-text-muted uppercase tracking-widest shrink-0">
-            Ordered {{ dateLabel(group.key) }}
+            {{ t('printCenterOrders.orderedOnPrefix') }} {{ dateLabel(group.key) }}
           </span>
           <div class="flex-1 h-px bg-card-border" />
         </div>
@@ -1194,23 +1532,23 @@ function splitTitle(title) {
               <input v-if="mainTab === 'ready_for_print'" type="checkbox" class="accent-accent shrink-0"
                 :checked="selectedOrders.includes(order.id)" @change="toggleOrderSelected(order.id)" />
               <div class="shrink-0 w-[15ch] flex items-center">
-                <span @click.stop="copyOrderNumber(order, $event)" title="Click to copy"
+                <span @click.stop="copyOrderNumber(order, $event)" :title="t('printCenterOrders.clickToCopyTooltip')"
                   class="font-bold font-mono text-base text-text-primary truncate cursor-pointer hover:text-accent transition">
                   {{ order.external_order_number }}
                 </span>
               </div>
               <div class="shrink-0 w-[30ch] flex items-center">
-                <span @click.stop="copyBuyerName(order, $event)" title="Click to copy"
-                  class="text-sm font-bold text-text-secondary truncate cursor-pointer hover:text-accent transition">
+                <span @click.stop="copyBuyerName(order, $event)" :title="t('printCenterOrders.clickToCopyTooltip')"
+                  class="text-sm font-bold text-text-primary truncate cursor-pointer hover:text-accent transition">
                   {{ order.ship_to_name || order.customer_name }}
                 </span>
               </div>
               <span v-if="order.store_name"
-                class="text-xs px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 border border-gray-200 shrink-0">
+                class="text-xs font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 border border-gray-200 shrink-0">
                 {{ order.store_name }}
               </span>
               <span v-if="order.sub_user_name"
-                class="text-xs px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
+                class="text-xs font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
                 {{ order.sub_user_name }}
               </span>
             </div>
@@ -1221,7 +1559,7 @@ function splitTitle(title) {
               <div class="relative">
                 <button @click="toggleCostBreakdown(order)"
                   class="flex items-center gap-1.5 text-sm hover:bg-sidebar-bg rounded-lg px-1.5 py-0.5 -mx-1.5 transition">
-                  <span class="text-text-muted font-bold shrink-0">Order Cost</span>
+                  <span class="text-text-muted font-bold shrink-0">{{ t('printCenterOrders.orderCostLabel') }}</span>
                   <span class="font-bold text-blue-600 tabular-nums text-right inline-block" style="min-width: 6.5ch">
                     ${{ orderCostTotal(order).toFixed(2) }}
                   </span>
@@ -1234,19 +1572,19 @@ function splitTitle(title) {
                 <div @click.stop
                   class="absolute right-0 top-full mt-1 w-56 z-50 bg-white rounded-xl shadow-2xl border border-card-border p-3 space-y-1.5">
                   <div class="flex items-center justify-between text-xs">
-                    <span class="text-text-secondary">Item price</span>
+                    <span class="text-text-secondary">{{ t('printCenterOrders.itemPriceLabel') }}</span>
                     <span class="font-semibold text-text-primary tabular-nums">${{ Number(order.item_cost || 0).toFixed(2) }}</span>
                   </div>
                   <div class="flex items-center justify-between text-xs">
-                    <span class="text-text-secondary">Shipping</span>
+                    <span class="text-text-secondary">{{ t('printCenterOrders.shippingLabel') }}</span>
                     <span class="font-semibold text-text-primary tabular-nums">${{ Number(order.shipping_cost || 0).toFixed(2) }}</span>
                   </div>
                   <div v-if="Number(order.extra_print_area_fee) > 0" class="flex items-center justify-between text-xs">
-                    <span class="text-text-secondary">Extra print area</span>
+                    <span class="text-text-secondary">{{ t('printCenterOrders.extraPrintAreaLabel') }}</span>
                     <span class="font-semibold text-text-primary tabular-nums">${{ Number(order.extra_print_area_fee).toFixed(2) }}</span>
                   </div>
                   <div class="border-t border-card-border pt-1.5 flex items-center justify-between text-xs">
-                    <span class="font-bold text-text-primary">Total</span>
+                    <span class="font-bold text-text-primary">{{ t('printCenterOrders.totalLabel') }}</span>
                     <span class="font-bold text-blue-600 tabular-nums">${{ orderCostTotal(order).toFixed(2) }}</span>
                   </div>
                 </div>
@@ -1254,19 +1592,30 @@ function splitTitle(title) {
               </div>
             </div>
 
-            <!-- Shipping-column-matching cell: status badge + actions menu -->
-            <div class="w-64 shrink-0 flex items-center justify-end gap-2 px-4 py-2.5">
-              <span v-if="order.status !== 'new' && mainTab !== 'new_orders'"
-                class="text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0"
-                :class="STATUS_CLS[order.status] ?? 'bg-gray-100 text-gray-600'">
-                {{ STATUS_LABEL[order.status] ?? order.status }}
+            <!-- Shipping-column-matching cell: order age + status badge + actions menu -->
+            <div class="w-64 shrink-0 flex items-center justify-between gap-2 px-4 py-2.5">
+              <!-- Time since the order dropped on the marketplace (order.ordered_at =
+                   ShipStation's own orderDate) — left-aligned so it starts exactly where
+                   this cell does, i.e. right on the items/shipping divider below. Hidden
+                   once the order is no longer active (shipped/delivered/cancelled/refunded). -->
+              <span v-if="order.ordered_at && ACTIVE_STATUSES.includes(order.status)"
+                class="text-xs font-semibold whitespace-nowrap" :class="timeSinceOrderClass(order)" :title="t('printCenterOrders.timeSinceOrderedTooltip')">
+                {{ timeSinceOrder(order) }}
               </span>
-              <button v-if="order.label_void_eligible" @click="toggleActionsMenu(order, $event)"
-                class="shrink-0 p-1 rounded hover:bg-sidebar-bg text-text-muted hover:text-text-primary transition">
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                  <circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/>
-                </svg>
-              </button>
+              <div class="flex items-center gap-2 ml-auto">
+                <span v-if="mainTab === 'all' || (order.status !== 'new' && mainTab !== 'new_orders')"
+                  class="text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0"
+                  :class="STATUS_CLS[order.status] ?? 'bg-gray-100 text-gray-600'">
+                  {{ STATUS_LABEL[order.status] ?? order.status }}
+                </span>
+                <button v-if="order.label_void_eligible || order.shipment_claim_or_void_eligible || order.shipment_resolution"
+                  @click="toggleActionsMenu(order, $event)"
+                  class="shrink-0 p-1 rounded hover:bg-sidebar-bg text-text-muted hover:text-text-primary transition">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                    <circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/>
+                  </svg>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1294,7 +1643,7 @@ function splitTitle(title) {
                         class="w-40 h-48 rounded-lg object-cover border border-card-border cursor-zoom-in" />
                       <div v-else
                         class="w-40 h-48 rounded-lg bg-gray-100 flex items-center justify-center text-text-muted text-[10px]">
-                        No image
+                        {{ t('printCenterOrders.noImageLabel') }}
                       </div>
                     </div>
 
@@ -1310,8 +1659,8 @@ function splitTitle(title) {
                       </div>
 
                       <div class="text-sm text-text-secondary flex items-center gap-1.5">
-                        Qty: <strong class="text-text-primary">{{ item.quantity }}</strong>
-                        <span v-if="item.is_manual" class="badge bg-sky-100 text-sky-800 text-[10px]">Manually Added</span>
+                        {{ t('printCenterOrders.qtyLabel') }} <strong class="text-text-primary">{{ item.quantity }}</strong>
+                        <span v-if="item.is_manual" class="badge bg-sky-100 text-sky-800 text-[10px]">{{ t('printCenterOrders.manuallyAddedBadge') }}</span>
                       </div>
 
                       <div v-if="item.pc_product_name" class="text-sm font-bold text-text-primary">
@@ -1319,16 +1668,16 @@ function splitTitle(title) {
                       </div>
 
                       <div v-if="item.marketplace_sku" class="text-sm text-text-secondary">
-                        SKU: <strong class="font-mono text-text-primary">{{ item.marketplace_sku }}</strong>
+                        {{ t('printCenterOrders.skuLabel') }} <strong class="font-mono text-text-primary">{{ item.marketplace_sku }}</strong>
                       </div>
 
                       <div class="space-y-1">
                         <template v-if="item.is_matched">
                           <div v-if="item.pc_variant_size" class="text-sm text-text-secondary">
-                            {{ item.pc_variant1_label || 'Size' }}: <strong class="text-text-primary">{{ item.pc_variant_size }}</strong>
+                            {{ item.pc_variant1_label || t('printCenterOrders.sizeLabel') }}: <strong class="text-text-primary">{{ item.pc_variant_size }}</strong>
                           </div>
                           <div v-if="item.pc_variant_color" class="text-sm text-text-secondary">
-                            {{ item.pc_variant2_label || 'Color' }}: <strong class="text-text-primary">{{ item.pc_variant_color }}</strong>
+                            {{ item.pc_variant2_label || t('printCenterOrders.colorLabel') }}: <strong class="text-text-primary">{{ item.pc_variant_color }}</strong>
                           </div>
                         </template>
                         <template v-else>
@@ -1339,7 +1688,7 @@ function splitTitle(title) {
                               class="text-accent hover:underline break-all">{{ v }}</a>
                             <strong v-else class="text-text-primary">{{ v }}</strong>
                           </div>
-                          <div class="text-xs font-semibold text-amber-600">Not matched yet</div>
+                          <div class="text-xs font-semibold text-amber-600">{{ t('printCenterOrders.notMatchedYetLabel') }}</div>
                         </template>
                       </div>
 
@@ -1363,22 +1712,22 @@ function splitTitle(title) {
                     class="flex-1 min-w-0 border-l border-card-border py-4">
                     <div class="overflow-x-auto px-4 pb-1" style="scrollbar-width:none; -ms-overflow-style:none">
                       <div class="flex gap-3 w-max">
-                        <div v-for="design in item.designs" :key="design.id"
+                        <div v-for="design in sortedDesigns(item)" :key="design.id"
                           class="relative shrink-0 w-40 flex flex-col">
                           <div class="relative w-40 h-40 rounded-lg border border-card-border overflow-hidden" :style="CHECKER_BG">
-                            <span v-if="item.personalization" title="This design is specific to this item's personalization — not the shared standard design."
+                            <span v-if="item.personalization" :title="t('printCenterOrders.customDesignTooltip')"
                               class="absolute bottom-1.5 right-1.5 z-10 text-[10px] font-bold bg-purple-600 text-white rounded px-1.5 py-0.5 leading-tight whitespace-nowrap">
-                              Custom
+                              {{ t('printCenterOrders.customBadge') }}
                             </span>
                             <img :src="design.file" :alt="design.print_area_name"
                               class="w-full h-full object-contain cursor-zoom-in"
                               @click="zoomedImage = design.file; zoomedImageKind = 'design'" />
                           </div>
                           <div class="flex gap-1 mt-1.5">
-                            <span class="flex-1 min-w-0 text-center text-[11px] font-semibold text-text-primary bg-gray-100 rounded px-1 py-0.5 truncate">{{ design.print_area_name }}</span>
+                            <span class="flex-1 min-w-0 text-center text-[11px] font-semibold tracking-tight text-text-primary bg-gray-100 rounded px-1 py-0.5 truncate" style="word-spacing:-1px">{{ design.print_area_name }}</span>
                             <!-- Only set when this design came from the sub-user's reusable library
                                  (sku_design) — a one-off upload for this order has no color scope. -->
-                            <span v-if="design.color_scope" class="flex-1 min-w-0 text-center text-[11px] font-semibold text-text-primary bg-gray-100 rounded px-1 py-0.5 truncate">{{ design.color_scope === 'all' ? 'All Shirts' : design.color_scope === 'dark' ? 'Dark Shirts' : design.color_scope === 'light' ? 'Light Shirts' : design.specific_color }}</span>
+                            <span v-if="design.color_scope" class="flex-1 min-w-0 text-center text-[11px] font-semibold tracking-tight text-text-primary bg-gray-100 rounded px-1 py-0.5 truncate" style="word-spacing:-1px">{{ design.color_scope === 'all' ? t('printCenterOrders.allShirtsLabel') : design.color_scope === 'dark' ? t('printCenterOrders.darkShirtsLabel') : design.color_scope === 'light' ? t('printCenterOrders.lightShirtsLabel') : design.specific_color }}</span>
                           </div>
                         </div>
                       </div>
@@ -1387,7 +1736,7 @@ function splitTitle(title) {
                   <div v-else-if="item.is_matched && item.is_design_free"
                     class="flex-1 min-w-0 border-l border-card-border py-4 px-4 flex items-center">
                     <span class="inline-flex items-center gap-1.5 text-xs font-bold text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                      NO DESIGN — PRINT BLANK
+                      {{ t('printCenterOrders.noDesignPrintBlank') }}
                     </span>
                   </div>
 
@@ -1406,15 +1755,15 @@ function splitTitle(title) {
                         class="flex-1 min-w-0 border border-amber-200 rounded px-2 py-1 text-[14.5px] text-text-primary bg-white focus:outline-none focus:border-accent resize-none"></textarea>
                       <button @click="saveBuyerNote(order)" :disabled="buyerNoteSaving"
                         class="shrink-0 text-sm font-semibold text-accent hover:underline disabled:opacity-50">
-                        {{ buyerNoteSaving ? 'Saving…' : 'Save' }}
+                        {{ buyerNoteSaving ? t('common.saving') : t('common.save') }}
                       </button>
-                      <button @click="editingBuyerNoteId = null" class="shrink-0 text-sm text-text-muted hover:underline">Cancel</button>
+                      <button @click="editingBuyerNoteId = null" class="shrink-0 text-sm text-text-muted hover:underline">{{ t('common.cancel') }}</button>
                     </div>
                   </template>
                   <template v-else>
-                    <span class="line-clamp-2"><span class="font-medium">Buyer note:</span> {{ order.buyer_note }}</span>
+                    <span class="line-clamp-2"><span class="font-medium">{{ t('printCenterOrders.buyerNoteLabel') }}</span> {{ order.buyer_note }}</span>
                     <button v-if="['new','matching','ready','sent_to_print'].includes(order.status)" @click="startBuyerNoteEdit(order)"
-                      class="shrink-0 font-semibold text-accent hover:underline">Edit</button>
+                      class="shrink-0 font-semibold text-accent hover:underline">{{ t('common.edit') }}</button>
                   </template>
                 </div>
                 <div v-if="order.internal_note || editingInternalNoteId === order.id"
@@ -1426,15 +1775,15 @@ function splitTitle(title) {
                         class="flex-1 min-w-0 border border-blue-200 rounded px-2 py-1 text-[14.5px] text-text-primary bg-white focus:outline-none focus:border-accent resize-none"></textarea>
                       <button @click="saveInternalNote(order)" :disabled="internalNoteSaving"
                         class="shrink-0 text-sm font-semibold text-accent hover:underline disabled:opacity-50">
-                        {{ internalNoteSaving ? 'Saving…' : 'Save' }}
+                        {{ internalNoteSaving ? t('common.saving') : t('common.save') }}
                       </button>
-                      <button @click="editingInternalNoteId = null" class="shrink-0 text-sm text-text-muted hover:underline">Cancel</button>
+                      <button @click="editingInternalNoteId = null" class="shrink-0 text-sm text-text-muted hover:underline">{{ t('common.cancel') }}</button>
                     </div>
                   </template>
                   <template v-else>
-                    <span class="line-clamp-2"><span class="font-medium">Internal note:</span> {{ order.internal_note }}</span>
+                    <span class="line-clamp-2"><span class="font-medium">{{ t('printCenterOrders.internalNoteLabel') }}</span> {{ order.internal_note }}</span>
                     <button v-if="['new','matching','ready','sent_to_print'].includes(order.status)" @click="startInternalNoteEdit(order)"
-                      class="shrink-0 font-semibold text-accent hover:underline">Edit</button>
+                      class="shrink-0 font-semibold text-accent hover:underline">{{ t('common.edit') }}</button>
                   </template>
                 </div>
               </div>
@@ -1443,11 +1792,11 @@ function splitTitle(title) {
               <div v-if="order.reship_info" class="border-t border-purple-100 px-4 py-2 bg-purple-50 text-xs text-purple-800">
                 <span class="font-medium">
                   {{ order.reship_info.role === 'reship'
-                      ? '↩ This is a reship'
-                      : (order.reship_info.request_type === 'refund' ? '↩ Refund ' : '↩ Reship ') + order.reship_info.status }}
+                      ? t('printCenterOrders.thisIsAReshipLabel')
+                      : (order.reship_info.request_type === 'refund' ? t('printCenterOrders.refundPrefixLabel') : t('printCenterOrders.reshipPrefixLabel')) + order.reship_info.status }}
                 </span>
                 <span v-if="order.reship_info.request_type === 'refund' && order.reship_info.refund_amount != null">
-                  — ${{ order.reship_info.refund_amount }} credited
+                  {{ t('printCenterOrders.creditedAmount', { amount: order.reship_info.refund_amount }) }}
                 </span>
                 <span v-if="order.reship_info.reason_display"> — {{ order.reship_info.reason_display }}</span>
                 <span v-if="order.reship_info.note"> · {{ order.reship_info.note }}</span>
@@ -1457,7 +1806,7 @@ function splitTitle(title) {
               <div v-if="mainTab === 'completed' && order.label_url"
                 class="px-4 py-3 border-t border-card-border">
                 <a :href="order.label_url" target="_blank" class="btn-secondary text-xs py-1.5 px-3">
-                  Download Label
+                  {{ t('printCenterOrders.downloadLabelButton') }}
                 </a>
               </div>
 
@@ -1473,40 +1822,37 @@ function splitTitle(title) {
                     class="font-bold leading-tight text-sm"
                     :class="isOverdue(order.ship_by_date) ? 'text-red-600' : 'text-text-primary'">
                     <span v-if="isOverdue(order.ship_by_date)" class="mr-0.5">⚠</span>
-                    Ship by {{ formatDate(order.ship_by_date) }}
+                    {{ t('printCenterOrders.shipByPrefix') }} {{ formatDate(order.ship_by_date) }}
                   </div>
                   <div v-if="order.ordered_at" class="text-text-muted text-xs mt-0.5">
-                    Ordered {{ formatDate(order.ordered_at?.slice(0,10)) }}
+                    {{ t('printCenterOrders.orderedOnPrefix') }} {{ formatDate(order.ordered_at?.slice(0,10)) }}
                   </div>
                 </div>
-                <span v-if="order.is_gift" title="Gift order" class="w-6 h-6 shrink-0">🎁</span>
+                <span v-if="order.is_gift" :title="t('printCenterOrders.giftOrderTooltip')" class="w-6 h-6 shrink-0">🎁</span>
               </div>
 
               <!-- Ship to -->
               <div class="border-t border-card-border pt-1">
-                <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide mb-1">Ship to</div>
+                <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide mb-1">{{ t('printCenterOrders.shipToHeader') }}</div>
                 <div class="space-y-0.5 text-xs">
                   <div class="font-bold text-text-primary text-[13px]">{{ order.ship_to_name }}</div>
                   <div v-if="order.ship_to_company" class="text-text-secondary">{{ order.ship_to_company }}</div>
                   <div class="text-text-secondary leading-snug">{{ order.ship_to_address1 }}</div>
                   <div v-if="order.ship_to_address2" class="text-text-secondary leading-snug">{{ order.ship_to_address2 }}</div>
-                  <div class="text-text-secondary leading-snug">
-                    {{ order.ship_to_city }}<span v-if="order.ship_to_state">, {{ order.ship_to_state }}</span>
-                    <span v-if="order.ship_to_postal_code"> {{ order.ship_to_postal_code }}</span>
-                  </div>
+                  <div class="text-text-secondary leading-snug">{{ [order.ship_to_city, order.ship_to_state].filter(Boolean).join(', ') }}{{ order.ship_to_postal_code ? ' ' + order.ship_to_postal_code : '' }}</div>
                   <div v-if="order.ship_to_country && order.ship_to_country !== 'US'"
                     class="text-text-muted">{{ order.ship_to_country }}</div>
                   <div v-if="order.address_status === 'validated'"
-                    class="text-[11px] font-semibold text-emerald-600 mt-1">✓ Address validated</div>
+                    class="text-[11px] font-semibold text-emerald-600 mt-1">{{ t('printCenterOrders.addressValidatedLabel') }}</div>
                   <div v-else-if="order.address_status === 'warning'"
                     class="text-[11px] font-semibold text-amber-600 mt-1"
-                    title="ShipStation flagged this address (e.g. apartment/suite not found). A label can still be created — worth a quick check.">
-                    ⚠ Address warning — check apt/suite
+                    :title="t('printCenterOrders.addressWarningTooltip')">
+                    {{ t('printCenterOrders.addressWarningLabel') }}
                   </div>
                   <div v-else-if="order.address_status === 'failed'"
                     class="text-[11px] font-semibold text-red-600 mt-1"
-                    title="ShipStation could not validate this address. Please review it before producing.">
-                    ✕ Address validation failed
+                    :title="t('printCenterOrders.addressFailedTooltip')">
+                    {{ t('printCenterOrders.addressFailedLabel') }}
                   </div>
                 </div>
               </div>
@@ -1517,37 +1863,35 @@ function splitTitle(title) {
                   <span class="flex items-center gap-1 relative min-w-0">
                     <span class="text-xs text-text-muted truncate">
                       <template v-if="order.requested_service">
-                        <span class="font-semibold uppercase tracking-wide">Req. Shipping:</span>
+                        <span class="font-semibold uppercase tracking-wide">{{ t('printCenterOrders.reqShippingLabel') }}</span>
                         {{ formatRequestedService(order.requested_service) }}
                       </template>
                       <template v-else>
-                        <span class="font-semibold uppercase tracking-wide">Shipping</span>
+                        <span class="font-semibold uppercase tracking-wide">{{ t('printCenterOrders.shippingLabel') }}</span>
                       </template>
                     </span>
-                    <button @click="toggleWeightInfo(order)" title="Check weight/dims"
+                    <button @click="toggleWeightInfo(order)" :title="t('printCenterOrders.checkWeightDimsTooltip')"
                       class="w-3.5 h-3.5 rounded-full border border-text-muted text-text-muted text-[9px] font-bold leading-none flex items-center justify-center hover:border-accent hover:text-accent transition">i</button>
                     <template v-if="weightInfoOrderId === order.id">
                       <div class="fixed inset-0 z-40" @click="weightInfoOrderId = null"></div>
                       <div @click.stop
                         class="absolute left-0 top-full mt-1 w-52 z-50 bg-white rounded-xl shadow-2xl border border-card-border p-3 space-y-1.5 normal-case">
-                        <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide">Auto (catalog)</div>
+                        <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide">{{ t('printCenterOrders.autoCatalogLabel') }}</div>
                         <div v-if="order.shipping_dims_auto" class="text-xs text-text-primary">
-                          {{ order.shipping_dims_auto.weight_oz }} oz —
-                          {{ order.shipping_dims_auto.length }}×{{ order.shipping_dims_auto.width }}×{{ order.shipping_dims_auto.height }} in
+                          {{ t('printCenterOrders.weightDimsFormat', { weight: order.shipping_dims_auto.weight_oz, l: order.shipping_dims_auto.length, w: order.shipping_dims_auto.width, h: order.shipping_dims_auto.height }) }}
                         </div>
-                        <div v-else class="text-xs text-text-muted">Not available</div>
+                        <div v-else class="text-xs text-text-muted">{{ t('printCenterOrders.notAvailableLabel') }}</div>
                         <template v-if="order.shipping_override">
-                          <div class="border-t border-card-border pt-1.5 text-[11px] font-semibold text-text-muted uppercase tracking-wide">Manual override</div>
+                          <div class="border-t border-card-border pt-1.5 text-[11px] font-semibold text-text-muted uppercase tracking-wide">{{ t('printCenterOrders.manualOverrideLabel') }}</div>
                           <div class="text-xs text-text-primary">
-                            {{ order.shipping_override.weight_oz }} oz —
-                            {{ order.shipping_override.length }}×{{ order.shipping_override.width }}×{{ order.shipping_override.height }} in
+                            {{ t('printCenterOrders.weightDimsFormat', { weight: order.shipping_override.weight_oz, l: order.shipping_override.length, w: order.shipping_override.width, h: order.shipping_override.height }) }}
                           </div>
                         </template>
                       </div>
                     </template>
                   </span>
                   <span v-if="order.label_provider"
-                    :title="order.label_provider === 'shipstation' ? 'Label purchased via ShipStation' : 'Label purchased via ByeLabel'"
+                    :title="order.label_provider === 'shipstation' ? t('printCenterOrders.labelPurchasedShipStationTooltip') : t('printCenterOrders.labelPurchasedByeLabelTooltip')"
                     class="inline-flex items-center justify-center w-6 h-6 rounded-full text-white text-[13px] font-extrabold leading-none shrink-0"
                     :style="{ backgroundColor: order.label_provider === 'shipstation' ? '#00331b' : '#2aa1af' }">
                     {{ order.label_provider === 'shipstation' ? 'SH' : 'BL' }}
@@ -1562,7 +1906,7 @@ function splitTitle(title) {
                     :class="order.shipping_category === c.value
                       ? ['border-[#ffcf68] bg-[#ffcf68] text-black font-semibold', c.value !== 'standard' ? 'animate-pulse' : '']
                       : 'border-card-border text-text-muted hover:border-gray-300 hover:text-text-primary'"
-                    :title="order.shipping_category === c.value ? '' : `Rush to ${c.label} shipping`">
+                    :title="order.shipping_category === c.value ? '' : t('printCenterOrders.rushToShippingTooltip', { label: c.label })">
                     {{ c.label }}
                   </button>
                 </div>
@@ -1574,7 +1918,7 @@ function splitTitle(title) {
                   </span>
                   <span v-if="order.shipping_cost" class="text-emerald-600 font-bold shrink-0">${{ Number(order.shipping_cost).toFixed(2) }}</span>
                 </div>
-                <div v-else-if="categoryChangingId === order.id" class="text-text-muted text-xs italic">Picking a new rate…</div>
+                <div v-else-if="categoryChangingId === order.id" class="text-text-muted text-xs italic">{{ t('printCenterOrders.pickingNewRateLabel') }}</div>
               </div>
 
               <!-- Tracking history (in_production / completed) — a voided label shows
@@ -1583,43 +1927,74 @@ function splitTitle(title) {
                 class="border-t border-card-border pt-1">
                 <div v-for="a in order.label_attempts" :key="a.id" class="flex items-center gap-1">
                   <a v-if="a.tracking_url" :href="a.tracking_url" target="_blank" rel="noopener" :title="a.tracking_number"
-                    class="font-mono font-bold text-[15px] hover:underline truncate whitespace-nowrap overflow-hidden"
+                    class="font-mono font-bold text-[13px] hover:underline truncate whitespace-nowrap overflow-hidden min-w-0"
                     :class="a.status === 'voided' ? 'line-through text-text-muted' : ''"
                     :style="a.status === 'voided' ? '' : 'color:#124b9f'">
                     {{ a.tracking_number }}
                   </a>
                   <span v-else :title="a.tracking_number"
-                    class="font-mono font-bold text-[15px] truncate whitespace-nowrap overflow-hidden"
+                    class="font-mono font-bold text-[13px] truncate whitespace-nowrap overflow-hidden min-w-0"
                     :class="a.status === 'voided' ? 'line-through text-text-muted' : 'text-text-primary'">
                     {{ a.tracking_number }}
                   </span>
-                  <span v-if="a.status === 'voided'" class="text-[10px] text-red-500 shrink-0">voided</span>
+                  <button v-if="a.tracking_number" @click="copyTrackingNumber(a.tracking_number, $event)" :title="t('printCenterOrders.copyTrackingTooltip')"
+                    class="shrink-0 text-text-muted hover:text-accent transition">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <rect x="9" y="9" width="12" height="12" rx="1.5" /><path d="M5 15H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1" />
+                    </svg>
+                  </button>
+                  <span v-if="a.status === 'voided'" class="text-[10px] text-red-500 shrink-0">{{ t('printCenterOrders.voidedLabel') }}</span>
                 </div>
               </div>
               <div v-else-if="(mainTab === 'completed' || mainTab === 'in_production') && order.tracking_number"
-                class="border-t border-card-border pt-1">
+                class="border-t border-card-border pt-1 flex items-center gap-1">
                 <a v-if="order.tracking_url" :href="order.tracking_url" target="_blank" rel="noopener" :title="order.tracking_number"
-                  class="font-mono font-bold text-[15px] hover:underline block truncate whitespace-nowrap overflow-hidden"
+                  class="font-mono font-bold text-[13px] hover:underline truncate whitespace-nowrap overflow-hidden min-w-0"
                   style="color:#124b9f">
                   {{ order.tracking_number }}
                 </a>
                 <div v-else :title="order.tracking_number"
-                  class="font-mono font-bold text-[15px] text-text-primary truncate whitespace-nowrap overflow-hidden">
+                  class="font-mono font-bold text-[13px] text-text-primary truncate whitespace-nowrap overflow-hidden min-w-0">
                   {{ order.tracking_number }}
                 </div>
+                <button @click="copyTrackingNumber(order.tracking_number, $event)" :title="t('printCenterOrders.copyTrackingTooltip')"
+                  class="shrink-0 text-text-muted hover:text-accent transition">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="9" y="9" width="12" height="12" rx="1.5" /><path d="M5 15H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1" />
+                  </svg>
+                </button>
+              </div>
+
+              <!-- Shipment tracking status + Claimed/Voided marker (Completed tab only) —
+                   see the stuck-shipment detection feature in apps.shipping.shipment_tracking.
+                   Mark Claimed/Voided/Undo live in the ⋮ actions menu, not inline here. -->
+              <div v-if="mainTab === 'completed' && order.tracking_number"
+                class="border-t border-card-border pt-1 flex items-center justify-between gap-2">
+                <span v-if="order.shipment_status" class="inline-flex items-center gap-1 text-[11px] font-semibold"
+                  :class="SHIPMENT_STATUS_BADGE_CLASS[order.shipment_status]">
+                  <img v-if="SHIPMENT_STATUS_ICON[order.shipment_status]" :src="SHIPMENT_STATUS_ICON[order.shipment_status]"
+                    class="w-3.5 h-3.5 shrink-0" />
+                  {{ shipmentStatusLabel(order.shipment_status) }}
+                </span>
+                <span v-else class="text-[11px] text-text-muted italic">{{ t('printCenterOrders.shipmentStatusPending') }}</span>
+
+                <span v-if="order.shipment_resolution" class="text-[11px] font-semibold"
+                  :class="order.shipment_resolution === 'voided' ? 'text-red-500' : 'text-sky-600'">
+                  {{ order.shipment_resolution === 'voided' ? t('printCenterOrders.resolutionVoided') : t('printCenterOrders.resolutionClaimed') }}
+                </span>
               </div>
 
               <!-- After a void: compact prompt — both actions open their own modal -->
               <div v-if="order.status === 'in_production' && !order.tracking_number && order.label_attempts?.some(a => a.status === 'voided')"
                 class="border-t border-card-border pt-1">
-                <div class="text-[11px] font-semibold text-amber-600 uppercase tracking-wide mb-1">Needs a new label</div>
+                <div class="text-[11px] font-semibold text-amber-600 uppercase tracking-wide mb-1">{{ t('printCenterOrders.needsNewLabelHeader') }}</div>
                 <div class="flex gap-1.5">
                   <button @click="openCancelModal(order)"
                     class="flex-1 whitespace-nowrap text-xs font-semibold text-red-600 border border-red-200 rounded-lg px-2.5 py-1 hover:bg-red-50 transition">
-                    Cancel Order
+                    {{ t('printCenterOrders.cancelOrderButton') }}
                   </button>
                   <button @click="openBuyLabelModal(order)" class="flex-1 whitespace-nowrap btn-primary text-xs py-1">
-                    Buy New Label
+                    {{ t('printCenterOrders.buyNewLabelButton') }}
                   </button>
                 </div>
               </div>
@@ -1635,12 +2010,12 @@ function splitTitle(title) {
     <div v-if="!loading && totalPages > 1" class="flex items-center justify-center gap-2 pt-2">
       <button @click="goPage(page - 1)" :disabled="page === 1"
         class="px-3 py-1.5 rounded border border-card-border text-sm disabled:opacity-40 hover:bg-sidebar-bg transition">
-        ‹ Prev
+        {{ t('printCenterOrders.prevButton') }}
       </button>
       <span class="text-sm text-text-secondary">{{ page }} / {{ totalPages }}</span>
       <button @click="goPage(page + 1)" :disabled="page >= totalPages"
         class="px-3 py-1.5 rounded border border-card-border text-sm disabled:opacity-40 hover:bg-sidebar-bg transition">
-        Next ›
+        {{ t('printCenterOrders.nextButton') }}
       </button>
     </div>
 
@@ -1665,43 +2040,47 @@ function splitTitle(title) {
       @click.self="batchCreating || (batchNameModal = false)">
       <div class="bg-white rounded-xl shadow-2xl w-full max-w-sm p-5 space-y-4">
         <div class="flex items-center justify-between">
-          <h2 class="font-semibold text-base">Create Batch &amp; Process</h2>
-          <button @click="batchSettingsOpen = !batchSettingsOpen" title="Batch defaults"
+          <h2 class="font-semibold text-base">{{ t('printCenterOrders.createBatchModalTitle') }}</h2>
+          <button @click="batchSettingsOpen = !batchSettingsOpen" :title="t('printCenterOrders.batchDefaultsLabel')"
             class="text-text-muted hover:text-text-primary text-sm">⚙</button>
         </div>
         <p class="text-sm text-text-secondary">
-          {{ selectedOrders.length }} order{{ selectedOrders.length === 1 ? '' : 's' }} selected. Labels will be
-          bought automatically; any order with a problem is left out and stays in this queue.
+          {{ selectedOrders.length === 1 ? t('printCenterOrders.ordersSelectedSingular', { count: selectedOrders.length }) : t('printCenterOrders.ordersSelectedPlural', { count: selectedOrders.length }) }}
         </p>
 
         <div v-if="batchSettingsOpen" class="rounded-lg bg-sidebar-bg p-3 space-y-2">
-          <div class="text-xs font-medium text-text-secondary">Batch defaults</div>
+          <div class="text-xs font-medium text-text-secondary">{{ t('printCenterOrders.batchDefaultsLabel') }}</div>
           <div class="flex items-center gap-2">
-            <label class="text-xs text-text-secondary">Sheet length</label>
+            <label class="text-xs text-text-secondary">{{ t('printCenterOrders.sheetLengthModalLabel') }}</label>
             <select v-model="batchSheetLength" class="rounded-lg border border-card-border px-2 py-1 text-sm">
               <option v-for="l in SHEET_LENGTH_OPTIONS" :key="l" :value="l">{{ l }}"</option>
             </select>
             <button @click="saveBatchDefaults" :disabled="savingBatchDefaults"
               class="text-xs text-accent hover:underline font-medium">
-              {{ savingBatchDefaults ? 'Saving…' : 'Save as default' }}
+              {{ savingBatchDefaults ? t('common.saving') : t('printCenterOrders.saveAsDefaultButton') }}
             </button>
           </div>
-          <div class="text-xs text-text-muted">More batch settings can be added here later.</div>
+          <div>
+            <label class="text-xs text-text-secondary block mb-1">{{ t('printCenterOrders.layoutLabel') }}</label>
+            <select v-model="batchLayoutMode" class="w-full rounded-lg border border-card-border px-2 py-1 text-sm">
+              <option v-for="m in LAYOUT_MODE_OPTIONS" :key="m.value" :value="m.value">{{ m.label }}</option>
+            </select>
+          </div>
         </div>
 
         <div>
-          <label class="text-xs text-text-secondary block mb-1">Batch name (optional)</label>
-          <input v-model="batchName" type="text" placeholder="e.g. Oct 1 orders — Part 1"
+          <label class="text-xs text-text-secondary block mb-1">{{ t('printCenterOrders.batchNameLabel') }}</label>
+          <input v-model="batchName" type="text" :placeholder="t('printCenterOrders.batchNamePlaceholder')"
             class="w-full rounded-lg border border-card-border px-3 py-2 text-sm" autofocus
             @keyup.enter="createBatchAndProcess" />
         </div>
         <div v-if="batchCreateError" class="text-sm text-red-600">{{ batchCreateError }}</div>
         <div class="flex gap-2">
           <button @click="batchNameModal = false" :disabled="batchCreating" class="btn-secondary flex-1 text-sm">
-            Cancel
+            {{ t('common.cancel') }}
           </button>
           <button @click="createBatchAndProcess" :disabled="batchCreating" class="btn-primary flex-1 text-sm">
-            {{ batchCreating ? 'Creating…' : 'Create & Process' }}
+            {{ batchCreating ? t('printCenterOrders.creatingEllipsisLabel') : t('printCenterOrders.createAndProcessButton') }}
           </button>
         </div>
       </div>
@@ -1713,28 +2092,27 @@ function splitTitle(title) {
     <div v-if="voidModalOrder" class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
       @click.self="voidModalState !== 'loading' && closeVoidModal()">
       <div class="bg-white rounded-xl shadow-2xl w-full max-w-sm p-5 space-y-4">
-        <h2 class="font-semibold text-base">Void Shipping Label</h2>
+        <h2 class="font-semibold text-base">{{ t('printCenterOrders.voidShippingLabelTitle') }}</h2>
 
         <template v-if="voidModalState === 'confirm'">
           <p class="text-sm text-text-secondary">
-            This attempts to void the label for order <strong>{{ voidModalOrder.external_order_number }}</strong>
-            with the carrier. Only do this if the carrier hasn't picked it up yet — check with the
-            print floor first if you're not sure.
+            {{ t('printCenterOrders.voidLabelConfirmMessagePrefix') }} <strong>{{ voidModalOrder.external_order_number }}</strong>
+            {{ t('printCenterOrders.voidLabelConfirmMessageSuffix') }}
           </p>
           <div class="rounded-lg bg-sidebar-bg p-3 flex items-center justify-between text-sm">
-            <span class="text-text-secondary">Will be refunded to the seller</span>
+            <span class="text-text-secondary">{{ t('printCenterOrders.willBeRefundedLabel') }}</span>
             <span class="font-bold text-emerald-600">${{ Number(voidModalOrder.shipping_cost || 0).toFixed(2) }}</span>
           </div>
           <div class="flex gap-2">
-            <button @click="closeVoidModal" class="btn-secondary flex-1 text-sm">Cancel</button>
+            <button @click="closeVoidModal" class="btn-secondary flex-1 text-sm">{{ t('common.cancel') }}</button>
             <button @click="confirmVoid" class="flex-1 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg px-3 py-2 transition">
-              Void Label
+              {{ t('printCenterOrders.voidLabelButton') }}
             </button>
           </div>
         </template>
 
         <template v-else-if="voidModalState === 'loading'">
-          <p class="text-sm text-text-secondary">Contacting the carrier — please wait…</p>
+          <p class="text-sm text-text-secondary">{{ t('printCenterOrders.contactingCarrierLabel') }}</p>
           <div class="flex justify-center py-2">
             <div class="w-6 h-6 border-2 border-accent border-t-transparent rounded-full animate-spin"></div>
           </div>
@@ -1742,24 +2120,24 @@ function splitTitle(title) {
 
         <template v-else-if="voidModalState === 'success'">
           <p class="text-sm text-emerald-700">✓ {{ voidModalMessage }}</p>
-          <p class="text-sm text-text-secondary">What would you like to do with this order now?</p>
+          <p class="text-sm text-text-secondary">{{ t('printCenterOrders.whatToDoNowLabel') }}</p>
           <div class="flex gap-2">
             <button @click="proceedToCancelFromVoid"
               class="flex-1 text-sm font-semibold text-red-600 border border-red-200 rounded-lg px-3 py-2 hover:bg-red-50 transition">
-              Cancel Order
+              {{ t('printCenterOrders.cancelOrderButton') }}
             </button>
             <button @click="proceedToBuyLabelFromVoid" class="flex-1 btn-primary text-sm">
-              Buy New Label
+              {{ t('printCenterOrders.buyNewLabelButton') }}
             </button>
           </div>
           <button @click="closeVoidModal" class="text-xs text-text-muted hover:underline w-full text-center">
-            Decide later
+            {{ t('printCenterOrders.decideLaterButton') }}
           </button>
         </template>
 
         <template v-else>
           <p class="text-sm text-red-600">{{ voidModalMessage }}</p>
-          <button @click="closeVoidModal" class="btn-secondary w-full text-sm">Close</button>
+          <button @click="closeVoidModal" class="btn-secondary w-full text-sm">{{ t('common.close') }}</button>
         </template>
       </div>
     </div>
@@ -1768,43 +2146,42 @@ function splitTitle(title) {
     <div v-if="cancelModalOrder" class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
       @click.self="cancelModalState !== 'loading' && closeCancelModal()">
       <div class="bg-white rounded-xl shadow-2xl w-full max-w-sm p-5 space-y-4">
-        <h2 class="font-semibold text-base">Cancel Order</h2>
+        <h2 class="font-semibold text-base">{{ t('printCenterOrders.cancelOrderButton') }}</h2>
 
         <template v-if="cancelModalState === 'confirm'">
           <p class="text-sm text-text-secondary">
-            This cancels order <strong>{{ cancelModalOrder.external_order_number }}</strong> and refunds
-            the seller the remaining charge for it.
+            {{ t('printCenterOrders.cancelOrderConfirmMessagePrefix') }} <strong>{{ cancelModalOrder.external_order_number }}</strong> {{ t('printCenterOrders.cancelOrderConfirmMessageSuffix') }}
           </p>
           <div class="rounded-lg bg-sidebar-bg p-3 space-y-1.5 text-sm">
             <div class="flex items-center justify-between">
-              <span class="text-text-secondary">Item cost</span>
+              <span class="text-text-secondary">{{ t('printCenterOrders.itemCostLabel') }}</span>
               <span class="font-semibold text-text-primary">${{ Number(cancelModalOrder.item_cost || 0).toFixed(2) }}</span>
             </div>
             <div v-if="Number(cancelModalOrder.extra_print_area_fee) > 0" class="flex items-center justify-between">
-              <span class="text-text-secondary">Extra print area</span>
+              <span class="text-text-secondary">{{ t('printCenterOrders.extraPrintAreaLabel') }}</span>
               <span class="font-semibold text-text-primary">${{ Number(cancelModalOrder.extra_print_area_fee).toFixed(2) }}</span>
             </div>
             <div class="flex items-center justify-between text-text-muted text-xs">
-              <span>Shipping</span>
-              <span>already refunded</span>
+              <span>{{ t('printCenterOrders.shippingLabel') }}</span>
+              <span>{{ t('printCenterOrders.alreadyRefundedLabel') }}</span>
             </div>
             <div class="border-t border-card-border pt-1.5 flex items-center justify-between font-bold">
-              <span class="text-text-primary">Total refund now</span>
+              <span class="text-text-primary">{{ t('printCenterOrders.totalRefundNowLabel') }}</span>
               <span class="text-emerald-600">
                 ${{ (Number(cancelModalOrder.item_cost || 0) + Number(cancelModalOrder.extra_print_area_fee || 0)).toFixed(2) }}
               </span>
             </div>
           </div>
           <div class="flex gap-2">
-            <button @click="closeCancelModal" class="btn-secondary flex-1 text-sm">Back</button>
+            <button @click="closeCancelModal" class="btn-secondary flex-1 text-sm">{{ t('printCenterOrders.backButton') }}</button>
             <button @click="confirmCancel" class="flex-1 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg px-3 py-2 transition">
-              Confirm Cancel
+              {{ t('printCenterOrders.confirmCancelButton') }}
             </button>
           </div>
         </template>
 
         <template v-else-if="cancelModalState === 'loading'">
-          <p class="text-sm text-text-secondary">Cancelling the order…</p>
+          <p class="text-sm text-text-secondary">{{ t('printCenterOrders.cancellingOrderLabel') }}</p>
           <div class="flex justify-center py-2">
             <div class="w-6 h-6 border-2 border-accent border-t-transparent rounded-full animate-spin"></div>
           </div>
@@ -1812,12 +2189,12 @@ function splitTitle(title) {
 
         <template v-else-if="cancelModalState === 'success'">
           <p class="text-sm text-emerald-700">✓ {{ cancelModalMessage }}</p>
-          <button @click="closeCancelModal" class="btn-primary w-full text-sm">Done</button>
+          <button @click="closeCancelModal" class="btn-primary w-full text-sm">{{ t('printCenterOrders.doneButton') }}</button>
         </template>
 
         <template v-else>
           <p class="text-sm text-red-600">{{ cancelModalMessage }}</p>
-          <button @click="closeCancelModal" class="btn-secondary w-full text-sm">Close</button>
+          <button @click="closeCancelModal" class="btn-secondary w-full text-sm">{{ t('common.close') }}</button>
         </template>
       </div>
     </div>
@@ -1826,36 +2203,36 @@ function splitTitle(title) {
     <div v-if="buyLabelModalOrder" class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
       <div class="bg-white rounded-xl shadow-2xl w-full max-w-2xl p-5 space-y-4 max-h-[85vh] overflow-y-auto">
         <div class="flex items-center justify-between">
-          <h2 class="font-semibold text-base">Buy New Label — {{ buyLabelModalOrder.external_order_number }}</h2>
+          <h2 class="font-semibold text-base">{{ t('printCenterOrders.buyNewLabelModalTitle', { orderNumber: buyLabelModalOrder.external_order_number }) }}</h2>
           <button @click="closeBuyLabelModal" class="text-text-muted hover:text-text-primary text-xl leading-none">✕</button>
         </div>
 
         <div class="flex gap-3 items-stretch">
           <div class="flex-1 min-w-0 space-y-1.5">
-            <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide">Ship To</div>
-            <input v-model="addressForm.ship_to_name" placeholder="Full name" class="w-full rounded-lg px-2.5 py-1.5 text-sm border"
+            <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide">{{ t('printCenterOrders.shipToModalLabel') }}</div>
+            <input v-model="addressForm.ship_to_name" :placeholder="t('printCenterOrders.fullNamePlaceholder')" class="w-full rounded-lg px-2.5 py-1.5 text-sm border"
               :class="addressForm.ship_to_name ? 'border-card-border' : 'border-red-400'" />
-            <input v-model="addressForm.ship_to_company" placeholder="Company (optional)" class="w-full rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
-            <input v-model="addressForm.ship_to_address1" placeholder="Address line 1" class="w-full rounded-lg px-2.5 py-1.5 text-sm border"
+            <input v-model="addressForm.ship_to_company" :placeholder="t('printCenterOrders.companyOptionalPlaceholder')" class="w-full rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
+            <input v-model="addressForm.ship_to_address1" :placeholder="t('printCenterOrders.addressLine1Placeholder')" class="w-full rounded-lg px-2.5 py-1.5 text-sm border"
               :class="addressForm.ship_to_address1 ? 'border-card-border' : 'border-red-400'" />
-            <input v-model="addressForm.ship_to_address2" placeholder="Address line 2" class="w-full rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
+            <input v-model="addressForm.ship_to_address2" :placeholder="t('printCenterOrders.addressLine2Placeholder')" class="w-full rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
             <div class="flex gap-1.5">
-              <input v-model="addressForm.ship_to_city" placeholder="City" class="w-1/2 rounded-lg px-2.5 py-1.5 text-sm border"
+              <input v-model="addressForm.ship_to_city" :placeholder="t('printCenterOrders.cityPlaceholder')" class="w-1/2 rounded-lg px-2.5 py-1.5 text-sm border"
                 :class="addressForm.ship_to_city ? 'border-card-border' : 'border-red-400'" />
-              <input v-model="addressForm.ship_to_state" placeholder="State" class="w-1/4 rounded-lg px-2.5 py-1.5 text-sm border"
+              <input v-model="addressForm.ship_to_state" :placeholder="t('printCenterOrders.statePlaceholder')" class="w-1/4 rounded-lg px-2.5 py-1.5 text-sm border"
                 :class="addressForm.ship_to_state ? 'border-card-border' : 'border-red-400'" />
-              <input v-model="addressForm.ship_to_postal_code" placeholder="ZIP" class="w-1/4 rounded-lg px-2.5 py-1.5 text-sm border"
+              <input v-model="addressForm.ship_to_postal_code" :placeholder="t('printCenterOrders.zipPlaceholder')" class="w-1/4 rounded-lg px-2.5 py-1.5 text-sm border"
                 :class="addressForm.ship_to_postal_code ? 'border-card-border' : 'border-red-400'" />
             </div>
-            <input v-model="addressForm.ship_to_phone" placeholder="Phone" class="w-full rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
+            <input v-model="addressForm.ship_to_phone" :placeholder="t('printCenterOrders.phonePlaceholder')" class="w-full rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
             <div v-if="addressError[buyLabelModalOrder.id]" class="text-xs text-red-600">{{ addressError[buyLabelModalOrder.id] }}</div>
           </div>
 
           <div class="w-[19.8rem] shrink-0 bg-sidebar-bg border border-card-border rounded-xl p-4 flex flex-col">
-            <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide mb-1.5">Speed Up</div>
-            <div class="text-xs text-text-muted mb-2">Copy &amp; paste the full name + address here to autofill the fields</div>
+            <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide mb-1.5">{{ t('printCenterOrders.speedUpLabel') }}</div>
+            <div class="text-xs text-text-muted mb-2">{{ t('printCenterOrders.copyPasteHint') }}</div>
             <textarea v-model="pasteAddressText" @paste="onAddressPaste" rows="6"
-              placeholder="Paste here…"
+              :placeholder="t('printCenterOrders.pasteHerePlaceholder')"
               class="flex-1 w-full rounded-lg border border-dashed border-card-border px-2.5 py-1.5 text-xs text-text-muted bg-white focus:outline-none focus:border-accent resize-none"></textarea>
           </div>
         </div>
@@ -1863,12 +2240,12 @@ function splitTitle(title) {
         <div class="border-t border-card-border pt-3">
           <div class="flex gap-3">
             <div class="flex-1 min-w-0 space-y-1.5">
-              <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide">Weight / Dimensions</div>
-              <input v-model="weightForm.weight_oz" placeholder="Weight (oz)" class="w-full rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
+              <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide">{{ t('printCenterOrders.weightDimensionsLabel') }}</div>
+              <input v-model="weightForm.weight_oz" :placeholder="t('printCenterOrders.weightOzPlaceholder')" class="w-full rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
               <div class="flex gap-1.5">
-                <input v-model="weightForm.length" placeholder="L in" class="w-1/3 rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
-                <input v-model="weightForm.width"  placeholder="W in" class="w-1/3 rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
-                <input v-model="weightForm.height" placeholder="H in" class="w-1/3 rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
+                <input v-model="weightForm.length" :placeholder="t('printCenterOrders.lengthInPlaceholder')" class="w-1/3 rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
+                <input v-model="weightForm.width"  :placeholder="t('printCenterOrders.widthInPlaceholder')" class="w-1/3 rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
+                <input v-model="weightForm.height" :placeholder="t('printCenterOrders.heightInPlaceholder')" class="w-1/3 rounded-lg border border-card-border px-2.5 py-1.5 text-sm" />
               </div>
               <div v-if="weightError[buyLabelModalOrder.id]" class="text-xs text-red-600">{{ weightError[buyLabelModalOrder.id] }}</div>
             </div>
@@ -1879,7 +2256,7 @@ function splitTitle(title) {
         <div class="border-t border-card-border pt-3">
           <div class="flex gap-3">
             <div class="flex-1 min-w-0 space-y-1.5">
-              <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide">Shipping Speed</div>
+              <div class="text-[11px] font-semibold text-text-muted uppercase tracking-wide">{{ t('printCenterOrders.shippingSpeedLabel') }}</div>
               <div class="flex gap-1">
                 <button v-for="c in SHIPPING_CATEGORIES" :key="c.value"
                   @click="buyLabelCategoryForm = c.value"
@@ -1902,8 +2279,8 @@ function splitTitle(title) {
                 <span v-if="buyLabelModalOrder.shipping_cost" class="text-emerald-600 font-bold shrink-0">${{ Number(buyLabelModalOrder.shipping_cost).toFixed(2) }}</span>
               </div>
               <div v-else-if="rateRefreshing[buyLabelModalOrder.id]"
-                class="text-text-muted text-xs italic">Picking a new rate…</div>
-              <div v-else class="text-text-muted text-xs italic">No rate yet — fill in the required fields and click Get Rate.</div>
+                class="text-text-muted text-xs italic">{{ t('printCenterOrders.pickingNewRateLabel') }}</div>
+              <div v-else class="text-text-muted text-xs italic">{{ t('printCenterOrders.noRateYetHint') }}</div>
             </div>
             <div class="w-[19.8rem] shrink-0"></div>
           </div>
@@ -1911,11 +2288,11 @@ function splitTitle(title) {
 
         <div v-if="buyLabelError[buyLabelModalOrder.id]" class="text-xs text-red-600">{{ buyLabelError[buyLabelModalOrder.id] }}</div>
         <div class="flex gap-2 pt-1">
-          <button @click="closeBuyLabelModal" class="btn-secondary flex-1 text-sm">Close</button>
+          <button @click="closeBuyLabelModal" class="btn-secondary flex-1 text-sm">{{ t('common.close') }}</button>
           <button @click="fetchRate(buyLabelModalOrder)"
             :disabled="addressSaving || weightSaving || rateRefreshing[buyLabelModalOrder.id] || !canGetRate(buyLabelModalOrder)"
             class="flex-1 btn-secondary text-sm disabled:opacity-50">
-            {{ (addressSaving || weightSaving || rateRefreshing[buyLabelModalOrder.id]) ? 'Fetching…' : 'Get Rate' }}
+            {{ (addressSaving || weightSaving || rateRefreshing[buyLabelModalOrder.id]) ? t('printCenterOrders.fetchingEllipsisLabel') : t('printCenterOrders.getRateButton') }}
           </button>
           <button @click="buyLabel(buyLabelModalOrder)"
             :disabled="!canBuyLabel(buyLabelModalOrder)"
@@ -1923,7 +2300,7 @@ function splitTitle(title) {
               ? 'btn-primary'
               : 'btn bg-gray-200 text-gray-400 cursor-not-allowed hover:bg-gray-200'"
             class="flex-1 text-sm">
-            {{ buyLabelLoadingId === buyLabelModalOrder.id ? 'Buying…' : 'Buy Label' }}
+            {{ buyLabelLoadingId === buyLabelModalOrder.id ? t('printCenterOrders.buyingEllipsisLabel') : t('printCenterOrders.buyLabelButton') }}
           </button>
         </div>
       </div>
@@ -1940,24 +2317,22 @@ function splitTitle(title) {
         <button v-if="actionsMenuOrder.label_void_eligible"
           @click="openVoidModal(actionsMenuOrder); actionsMenuOrder = null"
           class="w-full flex items-center gap-2 px-3 py-2 text-sm text-left text-red-600 hover:bg-red-50 transition">
-          Void Label
+          {{ t('printCenterOrders.voidLabelButton') }}
         </button>
-      </div>
-    </div>
-  </Teleport>
-
-  <!-- ── Shipping Filter Menu ──────────────────────────────────────────────── -->
-  <Teleport to="body">
-    <div v-if="shippingFilterMenuOpen">
-      <div class="fixed inset-0 z-40" @click="shippingFilterMenuOpen = false"></div>
-
-      <div class="fixed z-50 bg-white rounded-xl shadow-2xl border border-card-border overflow-hidden py-1"
-        :style="shippingFilterMenuStyle">
-        <button v-for="opt in SHIPPING_FILTER_OPTIONS" :key="opt.key" @click="setShippingFilter(opt.key)"
-          class="w-full flex items-center justify-between px-3 py-2 text-sm text-left hover:bg-sidebar-bg transition"
-          :class="shippingFilter === opt.key ? 'font-semibold text-accent' : ''">
-          {{ opt.label }}
-          <span v-if="shippingFilter === opt.key">✓</span>
+        <template v-if="!actionsMenuOrder.shipment_resolution && actionsMenuOrder.shipment_claim_or_void_eligible">
+          <button @click="markShipmentResolution(actionsMenuOrder, 'claimed'); actionsMenuOrder = null"
+            class="w-full flex items-center gap-2 px-3 py-2 text-sm text-left text-sky-600 hover:bg-sky-50 transition">
+            {{ t('printCenterOrders.markClaimedButton') }}
+          </button>
+          <button @click="markShipmentResolution(actionsMenuOrder, 'voided'); actionsMenuOrder = null"
+            class="w-full flex items-center gap-2 px-3 py-2 text-sm text-left text-red-600 hover:bg-red-50 transition">
+            {{ t('printCenterOrders.markVoidedButton') }}
+          </button>
+        </template>
+        <button v-if="actionsMenuOrder.shipment_resolution"
+          @click="undoShipmentResolution(actionsMenuOrder); actionsMenuOrder = null"
+          class="w-full flex items-center gap-2 px-3 py-2 text-sm text-left text-text-secondary hover:bg-sidebar-bg transition">
+          {{ t('printCenterOrders.clearResolutionMenuLabel') }}
         </button>
       </div>
     </div>

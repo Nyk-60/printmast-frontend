@@ -1,5 +1,8 @@
 <script setup>
 import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const balance = ref(587.12)
 const transactions = ref([
@@ -11,33 +14,33 @@ const transactions = ref([
 
 <template>
   <div class="space-y-6">
-    <h1 class="text-2xl font-bold">Payments</h1>
+    <h1 class="text-2xl font-bold">{{ t('payments.title') }}</h1>
 
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
       <div class="card p-5 md:col-span-2">
-        <div class="text-sm text-text-secondary">Current Balance</div>
+        <div class="text-sm text-text-secondary">{{ t('payments.currentBalance') }}</div>
         <div class="text-4xl font-extrabold text-accent-dark mt-2">${{ balance.toFixed(2) }}</div>
         <div class="mt-4 flex gap-2">
-          <button class="btn-primary">Add Funds</button>
-          <button class="btn-secondary">Download Statement</button>
+          <button class="btn-primary">{{ t('payments.addFunds') }}</button>
+          <button class="btn-secondary">{{ t('payments.downloadStatement') }}</button>
         </div>
       </div>
       <div class="card p-5">
-        <div class="text-sm text-text-secondary">This Month</div>
+        <div class="text-sm text-text-secondary">{{ t('payments.thisMonth') }}</div>
         <div class="text-2xl font-bold mt-2">$342.18</div>
-        <div class="text-xs text-text-muted">Spent on orders & labels</div>
+        <div class="text-xs text-text-muted">{{ t('payments.spentOnOrdersAndLabels') }}</div>
       </div>
     </div>
 
     <div class="card overflow-hidden">
-      <h3 class="font-semibold px-5 py-3 border-b border-card-border">Transactions</h3>
+      <h3 class="font-semibold px-5 py-3 border-b border-card-border">{{ t('payments.transactions') }}</h3>
       <table class="w-full text-sm">
         <thead class="bg-sidebar-bg text-text-secondary">
           <tr>
-            <th class="text-left px-5 py-2">Date</th>
-            <th class="text-left px-5 py-2">Type</th>
-            <th class="text-right px-5 py-2">Amount</th>
-            <th class="text-left px-5 py-2">Status</th>
+            <th class="text-left px-5 py-2">{{ t('payments.table.date') }}</th>
+            <th class="text-left px-5 py-2">{{ t('payments.table.type') }}</th>
+            <th class="text-right px-5 py-2">{{ t('payments.table.amount') }}</th>
+            <th class="text-left px-5 py-2">{{ t('payments.table.status') }}</th>
           </tr>
         </thead>
         <tbody>

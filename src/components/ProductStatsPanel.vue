@@ -1,6 +1,10 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ordersApi } from '@/api/endpoints'
+import OdometerNumber from '@/components/ui/OdometerNumber.vue'
+
+const { t } = useI18n()
 
 const props = defineProps({
   // Reactive filter params forwarded as-is to the product-stats endpoint
@@ -34,7 +38,7 @@ watch(() => ({ ...props.params }), load, { immediate: true, deep: true })
 const categories = computed(() => {
   const byCategory = {}
   for (const p of products.value) {
-    const name = p.category_name || 'Uncategorized'
+    const name = p.category_name || t('productStatsPanel.uncategorized')
     const bucket = byCategory[name] || (byCategory[name] = { name, quantity: 0 })
     bucket.quantity += p.total_quantity
   }
@@ -64,15 +68,15 @@ function openDetail(p) { detailProduct.value = p }
         :style="{ animationDelay: categoryRevealDelay(i) }">
         <div class="px-4 py-3 text-center">
           <div class="text-sm font-semibold text-sky-700 leading-tight line-clamp-2">{{ cat.name }}</div>
-          <div class="text-3xl font-bold text-sky-900 mt-1">{{ cat.quantity }}</div>
+          <div class="text-3xl font-bold text-sky-900 mt-1"><OdometerNumber :value="cat.quantity" :boxed="false" /></div>
         </div>
       </div>
     </div>
 
     <!-- Product grid — wraps downward, never sideways, most-sold first -->
-    <div v-if="loading" class="text-sm text-text-secondary text-center py-10">Loading…</div>
+    <div v-if="loading" class="text-sm text-text-secondary text-center py-10">{{ t('common.loading') }}</div>
     <div v-else-if="!products.length" class="text-sm text-text-secondary text-center py-10">
-      No sales in this period.
+      {{ t('productStatsPanel.noSalesInPeriod') }}
     </div>
     <div v-else class="grid gap-4" style="grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));">
       <div v-for="(p, i) in products" :key="p.pc_product_id"
@@ -81,11 +85,11 @@ function openDetail(p) { detailProduct.value = p }
         :style="{ animationDelay: productRevealDelay(i) }">
         <div class="aspect-square bg-gray-50 flex items-center justify-center overflow-hidden">
           <img v-if="p.image_url" :src="p.image_url" :alt="p.product_name" class="w-full h-full object-cover" />
-          <span v-else class="text-text-muted text-xs">No image</span>
+          <span v-else class="text-text-muted text-xs">{{ t('productStatsPanel.noImage') }}</span>
         </div>
         <div class="p-3 text-center">
           <div class="text-sm font-semibold text-text-primary leading-tight line-clamp-2">{{ p.product_name }}</div>
-          <div class="text-3xl font-bold text-text-primary mt-1">{{ p.total_quantity }}</div>
+          <div class="text-3xl font-bold text-text-primary mt-1"><OdometerNumber :value="p.total_quantity" :boxed="false" /></div>
         </div>
       </div>
     </div>
@@ -98,7 +102,7 @@ function openDetail(p) { detailProduct.value = p }
           <div class="relative aspect-square bg-gray-50 flex items-center justify-center overflow-hidden">
             <img v-if="detailProduct.image_url" :src="detailProduct.image_url" :alt="detailProduct.product_name"
               class="w-full h-full object-cover" />
-            <span v-else class="text-text-muted text-sm">No image</span>
+            <span v-else class="text-text-muted text-sm">{{ t('productStatsPanel.noImage') }}</span>
             <button @click="detailProduct = null"
               class="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/50 text-white text-lg leading-none hover:bg-black/70 transition">✕</button>
           </div>
@@ -106,8 +110,8 @@ function openDetail(p) { detailProduct.value = p }
             <h3 class="font-bold text-lg leading-tight">{{ detailProduct.product_name }}</h3>
             <div class="text-sm text-text-secondary mt-0.5">{{ detailProduct.category_name }}</div>
             <div class="flex items-baseline gap-2 mt-3">
-              <span class="text-4xl font-bold text-text-primary">{{ detailProduct.total_quantity }}</span>
-              <span class="text-xs text-text-muted">units sold</span>
+              <span class="text-4xl font-bold text-text-primary"><OdometerNumber :value="detailProduct.total_quantity" :boxed="false" /></span>
+              <span class="text-xs text-text-muted">{{ t('productStatsPanel.unitsSold') }}</span>
             </div>
 
             <div v-if="detailProduct.variants?.length" class="mt-4 border-t border-card-border pt-3 space-y-1.5">

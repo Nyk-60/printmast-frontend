@@ -1,0 +1,58 @@
+export default {
+  title: 'Team Members',
+  addTeamMember: 'Add Team Member',
+  accessIntro: 'A team member gets full access to your panel:',
+  accessModules: {
+    orders: 'Orders',
+    production: 'Production',
+    catalog: 'Catalog',
+    shippingSettings: 'Shipping Settings',
+    customers: 'Customers',
+    stats: 'Stats',
+    balanceHistory: 'Balance History',
+  },
+  restrictedModules: {
+    invoices: 'Invoices',
+    itemReports: 'Item Reports',
+  },
+  ownerOnlyTitle: 'Owner-only — never available to a team member',
+  accessListFixedNote: 'This list is fixed and not configurable per team member.',
+  failedToLoad: 'Failed to load team members.',
+  empty: {
+    title: 'No team members yet',
+    subtitle: 'Give helpers their own login to your panel.',
+  },
+  table: {
+    nameEmail: 'Name / Email',
+    status: 'Status',
+    actions: 'Actions',
+  },
+  active: 'Active',
+  inactive: 'Inactive',
+  deactivate: 'Deactivate',
+  activate: 'Activate',
+  modal: {
+    newTeamMember: 'New Team Member',
+    editTitle: 'Edit — {email}',
+    emailLabel: 'Email',
+    fullNameLabel: 'Full Name',
+    passwordLabel: 'Password',
+    newPasswordLabel: 'New Password (leave blank to keep current)',
+    create: 'Create',
+    creating: 'Creating…',
+  },
+  toasts: {
+    created: 'Team member created.',
+    updated: 'Team member updated.',
+    toggled: '{email} {status}.',
+  },
+  statusWords: {
+    deactivated: 'deactivated',
+    activated: 'activated',
+  },
+  errors: {
+    createFailed: 'Failed to create team member.',
+    saveFailed: 'Failed to save changes.',
+    toggleFailed: 'Toggle failed.',
+  },
+}

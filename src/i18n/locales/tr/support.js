@@ -1,0 +1,55 @@
+export default {
+  title: 'Support',
+  newTicketButton: 'Yeni Talep',
+  tabOpen: 'Açık',
+  tabResolved: 'Çözüldü',
+  searchPlaceholder: 'Konuya göre ara...',
+  noOpenTickets: 'Açık talep yok.',
+  noResolvedTickets: 'Henüz çözülmüş talep yok.',
+  loadFailed: 'Talepler yüklenemedi.',
+  messagesCount: '{count} mesaj',
+  prev: 'Önceki',
+  next: 'Sonraki',
+  pageOf: 'Sayfa {page} / {total}',
+
+  card: {
+    elapsedMinutes: '{mins} dk önce',
+    elapsedHours: '{hours} sa {mins} dk önce',
+    elapsedDays: '{days} gün {hours} sa önce',
+  },
+
+  create: {
+    title: 'Yeni Destek Talebi',
+    subjectLabel: 'Konu',
+    subjectPlaceholder: 'Sorunu kısaca açıkla',
+    messageLabel: 'Mesaj',
+    messagePlaceholder: 'Sorunu detaylıca açıkla...',
+    attachmentsLabel: 'Ekler (opsiyonel)',
+    dropzoneText: 'Dosyaları buraya sürükleyip bırakın, seçmek için tıklayın, ya da bir ekran görüntüsü yapıştırın (Ctrl+V)',
+    submitButton: 'Talebi Gönder',
+    submitting: 'Gönderiliyor...',
+    createFailed: 'Talep oluşturulamadı.',
+  },
+
+  detail: {
+    orderLabel: 'Sipariş {orderNumber}',
+    resolveButton: 'Çözüldü Olarak İşaretle',
+    reopenButton: 'Yeniden Aç',
+    deleteButton: 'Sil',
+    deleteConfirmTitle: 'Bu talep silinsin mi?',
+    deleteConfirmMessage: 'Bu işlem talebi ve tüm yazışmasını kalıcı olarak siler — geri alınamaz.',
+    deleted: 'Talep silindi.',
+    deleteFailed: 'Talep silinemedi.',
+    replyPlaceholder: 'Bir yanıt yaz...',
+    sendButton: 'Gönder',
+    sending: 'Gönderiliyor...',
+    replyFailed: 'Yanıt gönderilemedi.',
+    resolveFailed: 'Talep durumu güncellenemedi.',
+    pdfLabel: 'PDF',
+  },
+
+  status: {
+    open: 'Açık',
+    resolved: 'Çözüldü',
+  },
+}

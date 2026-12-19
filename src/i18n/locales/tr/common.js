@@ -1,0 +1,17 @@
+export default {
+  save: 'Kaydet',
+  cancel: 'İptal',
+  delete: 'Sil',
+  edit: 'Düzenle',
+  confirm: 'Onayla',
+  close: 'Kapat',
+  add: 'Ekle',
+  remove: 'Kaldır',
+  loading: 'Yükleniyor…',
+  saving: 'Kaydediliyor…',
+  saved: 'Kaydedildi.',
+  actionFailed: 'İşlem başarısız oldu.',
+  failedToLoad: 'Yüklenemedi.',
+  failedToSave: 'Kaydedilemedi.',
+  pleaseConfirm: 'Lütfen onaylayın',
+}

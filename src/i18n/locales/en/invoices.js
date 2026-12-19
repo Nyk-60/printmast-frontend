@@ -1,0 +1,16 @@
+export default {
+  failedToLoadInvoices: 'Failed to load invoices.',
+  unpaidBanner: 'You have {count} unpaid invoice(s).',
+  noUnpaidInvoices: 'No unpaid invoices.',
+  statusLabel: 'Status',
+  statusAny: 'Any',
+  statusPending: 'Pending',
+  statusOverdue: 'Overdue',
+  statusPaid: 'Paid',
+  invoicesTitle: 'Invoices',
+  totalCount: '{count} total',
+  noInvoicesFound: 'No invoices found.',
+  pageOf: 'Page {page} of {total}',
+  prev: '‹ Prev',
+  next: 'Next ›',
+}

@@ -1,6 +1,9 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { catalogApi } from '@/api/endpoints'
+
+const { t } = useI18n()
 
 // ── State ─────────────────────────────────────────────────────────────────────
 const products = ref([])
@@ -21,7 +24,7 @@ async function load() {
     const { data } = await catalogApi.subCatalog()
     products.value = data.results ?? data
   } catch {
-    error.value = 'Failed to load catalog.'
+    error.value = t('catalog.failedToLoadCatalog')
   } finally {
     loading.value = false
   }
@@ -107,7 +110,7 @@ const grouped = computed(() => {
   const order = []
   for (const p of filtered.value) {
     const key  = p.category || '__other__'
-    const name = p.category_name || p.category || 'Uncategorized'
+    const name = p.category_name || p.category || t('catalog.uncategorized')
     if (!map[key]) { map[key] = { key, name, items: [] }; order.push(key) }
     map[key].items.push(p)
   }
@@ -116,7 +119,7 @@ const grouped = computed(() => {
 
 // ── Badge ─────────────────────────────────────────────────────────────────────
 const badgeCls   = b => ({ popular: 'bg-blue-100 text-blue-700', new: 'bg-emerald-100 text-emerald-700', bestseller: 'bg-amber-100 text-amber-700' }[b] ?? '')
-const badgeLabel = { popular: 'Popular', new: 'New', bestseller: 'Bestseller' }
+const badgeLabel = computed(() => ({ popular: t('catalog.badges.popular'), new: t('catalog.badges.new'), bestseller: t('catalog.badges.bestseller') }))
 
 // ── Detail modal ──────────────────────────────────────────────────────────────
 const detailModal   = ref(false)
@@ -148,7 +151,7 @@ async function openDetail(product) {
       })),
     }
   } catch {
-    error.value       = 'Failed to load product.'
+    error.value       = t('catalog.failedToLoadProduct')
     detailModal.value = false
   } finally {
     detailLoading.value = false
@@ -168,7 +171,7 @@ async function saveColorClassification() {
     })
     colorClassChanged.value = false
   } catch {
-    colorClassErr.value = 'Save failed.'
+    colorClassErr.value = t('catalog.saveFailed')
   } finally {
     colorClassSaving.value = false
   }
@@ -188,7 +191,7 @@ async function downloadCatalog() {
     link.click()
     URL.revokeObjectURL(url)
   } catch {
-    error.value = 'Catalog export failed.'
+    error.value = t('catalog.catalogExportFailed')
   } finally {
     exporting.value = false
   }
@@ -234,12 +237,12 @@ function printAreaDims(area) {
     <!-- ── Sidebar ─────────────────────────────────────────────────────────── -->
     <aside class="w-48 shrink-0 sticky top-4">
       <div class="card p-4">
-        <p class="text-[10px] font-bold text-text-secondary uppercase tracking-widest mb-3">Categories</p>
+        <p class="text-[10px] font-bold text-text-secondary uppercase tracking-widest mb-3">{{ t('catalog.categories') }}</p>
         <nav class="space-y-0.5">
           <button @click="selectedCat = null"
             class="flex items-center justify-between w-full px-3 py-2 rounded-lg text-sm transition"
             :class="!selectedCat ? 'bg-accent text-white font-semibold' : 'text-text-primary hover:bg-sidebar-bg'">
-            <span>All Products</span>
+            <span>{{ t('catalog.allProducts') }}</span>
             <span class="text-xs opacity-75">{{ products.length }}</span>
           </button>
           <template v-for="cat in categoryTree" :key="cat.slug">
@@ -264,51 +267,50 @@ function printAreaDims(area) {
     <!-- ── Main content ───────────────────────────────────────────────────── -->
     <div class="flex-1 min-w-0 space-y-5">
 
-      <div class="flex items-center justify-between gap-3">
-        <h1 class="text-2xl font-bold">Product Catalog</h1>
+      <div class="flex items-center justify-end gap-3">
         <div class="flex items-center gap-3">
-          <span class="text-sm text-text-secondary">{{ filtered.length }} products available</span>
+          <span class="text-sm text-text-secondary">{{ t('catalog.productsAvailable', { count: filtered.length }) }}</span>
           <button @click="downloadCatalog" :disabled="exporting"
             class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg border border-card-border hover:bg-sidebar-bg transition disabled:opacity-50">
             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M12 15V3m0 12l-4-4m4 4l4-4M2 17l.621 2.485A2 2 0 004.561 21h14.878a2 2 0 001.94-1.515L22 17" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
-            {{ exporting ? 'Exporting…' : 'Download Catalog' }}
+            {{ exporting ? t('catalog.exporting') : t('catalog.downloadCatalog') }}
           </button>
         </div>
       </div>
 
       <!-- Search + filters -->
       <div class="flex flex-wrap items-end gap-3">
-        <input v-model="search" placeholder="Search products…"
+        <input v-model="search" :placeholder="t('catalog.searchPlaceholder')"
           class="flex-1 min-w-[160px] rounded-lg border border-card-border px-3 py-2 text-sm" />
         <label class="flex flex-col gap-0.5">
-          <span class="text-[11px] text-text-secondary px-0.5">Brand</span>
+          <span class="text-[11px] text-text-secondary px-0.5">{{ t('catalog.brand') }}</span>
           <select v-model="selectedBrand"
             class="rounded-lg border border-card-border px-3 py-2 text-sm bg-white min-w-[110px]">
-            <option value="">All</option>
+            <option value="">{{ t('catalog.all') }}</option>
             <option v-for="b in brands" :key="b" :value="b">{{ b }}</option>
           </select>
         </label>
         <label class="flex flex-col gap-0.5">
-          <span class="text-[11px] text-text-secondary px-0.5">Age</span>
+          <span class="text-[11px] text-text-secondary px-0.5">{{ t('catalog.age') }}</span>
           <select v-model="selectedAge"
             class="rounded-lg border border-card-border px-3 py-2 text-sm bg-white min-w-[110px]">
-            <option value="">All</option>
+            <option value="">{{ t('catalog.all') }}</option>
             <option v-for="a in ages" :key="a" :value="a">{{ a }}</option>
           </select>
         </label>
         <label class="flex flex-col gap-0.5">
-          <span class="text-[11px] text-text-secondary px-0.5">Subcategory</span>
+          <span class="text-[11px] text-text-secondary px-0.5">{{ t('catalog.subcategory') }}</span>
           <select v-model="selectedSubcat"
             class="rounded-lg border border-card-border px-3 py-2 text-sm bg-white min-w-[140px]">
-            <option value="">All</option>
+            <option value="">{{ t('catalog.all') }}</option>
             <option v-for="s in subcatOptions" :key="s" :value="s">{{ s }}</option>
           </select>
         </label>
         <button v-if="selectedCat || selectedBrand || selectedAge || selectedSubcat || search"
           @click="clearAllFilters" class="text-sm text-accent hover:underline px-2">
-          Clear All
+          {{ t('catalog.clearAll') }}
         </button>
       </div>
 
@@ -329,8 +331,8 @@ function printAreaDims(area) {
       <!-- Empty -->
       <div v-else-if="!filtered.length" class="card p-12 text-center text-text-secondary">
         <div class="text-4xl mb-3">📦</div>
-        <div class="font-semibold">No products found</div>
-        <div class="text-sm mt-1">Try adjusting your search or filters.</div>
+        <div class="font-semibold">{{ t('catalog.noProductsFound') }}</div>
+        <div class="text-sm mt-1">{{ t('catalog.tryAdjustingFilters') }}</div>
       </div>
 
       <!-- Grouped sections -->
@@ -351,7 +353,7 @@ function printAreaDims(area) {
                   class="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-[900ms] ease-out group-hover:scale-110" />
                 <div v-else
                   class="absolute inset-0 flex items-center justify-center text-text-muted text-xs">
-                  No image
+                  {{ t('catalog.noImage') }}
                 </div>
                 <span v-if="p.badge"
                   class="absolute top-2 left-2 text-[9px] font-bold px-2 py-0.5 rounded uppercase tracking-wide"
@@ -365,19 +367,19 @@ function printAreaDims(area) {
                 <div class="text-sm font-semibold leading-tight line-clamp-2">{{ p.name }}</div>
 
                 <div class="text-xs text-text-secondary">
-                  <template v-if="p.size_count">{{ p.size_count }} sizes · </template>
-                  {{ p.color_count }} colors
+                  <template v-if="p.size_count">{{ t('catalog.sizesCount', { count: p.size_count }) }} · </template>
+                  {{ t('catalog.colorsCount', { count: p.color_count }) }}
                 </div>
 
                 <!-- Price + action -->
                 <div class="mt-auto pt-2 flex items-end justify-between gap-2">
                   <div v-if="p.min_price != null" class="leading-none">
-                    <div class="text-[10px] text-text-secondary">from</div>
+                    <div class="text-[10px] text-text-secondary">{{ t('catalog.from') }}</div>
                     <div class="text-base font-bold">${{ Number(p.min_price).toFixed(2) }}</div>
                   </div>
                   <button @click.stop="openDetail(p)"
                     class="btn-primary text-xs px-3 py-1.5 shrink-0 ml-auto">
-                    + Select
+                    {{ t('catalog.select') }}
                   </button>
                 </div>
               </div>
@@ -413,16 +415,16 @@ function printAreaDims(area) {
           <!-- Variants table -->
           <div v-if="detailProduct.variants?.length">
             <div class="text-xs font-medium text-text-secondary mb-2">
-              Variants ({{ detailProduct.variants.length }})
+              {{ t('catalog.variantsCount', { count: detailProduct.variants.length }) }}
             </div>
             <div class="rounded-lg border border-card-border overflow-hidden max-h-72 overflow-y-auto">
               <table class="w-full text-sm">
                 <thead class="bg-sidebar-bg text-xs text-text-secondary sticky top-0">
                   <tr>
-                    <th class="px-3 py-2 text-left">{{ detailProduct.variant1_label || 'Size' }}</th>
-                    <th class="px-3 py-2 text-left">{{ detailProduct.variant2_label || 'Color' }}</th>
-                    <th class="px-3 py-2 text-right">Price</th>
-                    <th class="px-3 py-2 text-right">Weight</th>
+                    <th class="px-3 py-2 text-left">{{ detailProduct.variant1_label || t('catalog.sizeLabel') }}</th>
+                    <th class="px-3 py-2 text-left">{{ detailProduct.variant2_label || t('catalog.colorLabel') }}</th>
+                    <th class="px-3 py-2 text-right">{{ t('catalog.price') }}</th>
+                    <th class="px-3 py-2 text-right">{{ t('catalog.weight') }}</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-card-border">
@@ -437,11 +439,11 @@ function printAreaDims(area) {
               </table>
             </div>
           </div>
-          <div v-else class="text-sm text-text-muted">No variants listed.</div>
+          <div v-else class="text-sm text-text-muted">{{ t('catalog.noVariantsListed') }}</div>
 
           <!-- Print areas -->
           <div v-if="detailProduct.print_areas?.length">
-            <div class="text-xs font-medium text-text-secondary mb-2">Print Areas</div>
+            <div class="text-xs font-medium text-text-secondary mb-2">{{ t('catalog.printAreas') }}</div>
             <div class="flex flex-wrap gap-2">
               <span v-for="a in detailProduct.print_areas" :key="a.id"
                 class="text-xs px-2.5 py-1 rounded-full border border-card-border text-text-secondary">
@@ -452,19 +454,19 @@ function printAreaDims(area) {
 
           <!-- Renk Sınıflandırması -->
           <div v-if="colorClassDraft">
-            <div class="text-xs font-medium text-text-secondary mb-2">Color Classification</div>
+            <div class="text-xs font-medium text-text-secondary mb-2">{{ t('catalog.colorClassification') }}</div>
 
             <!-- Toggle: PC / Custom -->
             <div class="flex items-center gap-4 mb-3">
               <label class="flex items-center gap-1.5 cursor-pointer select-none">
                 <input type="radio" :value="false" v-model="colorClassDraft.use_custom"
                   @change="colorClassChanged = true" class="accent-accent" />
-                <span class="text-sm">Use catalog classification</span>
+                <span class="text-sm">{{ t('catalog.useCatalogClassification') }}</span>
               </label>
               <label class="flex items-center gap-1.5 cursor-pointer select-none">
                 <input type="radio" :value="true" v-model="colorClassDraft.use_custom"
                   @change="colorClassChanged = true" class="accent-accent" />
-                <span class="text-sm">Custom</span>
+                <span class="text-sm">{{ t('catalog.custom') }}</span>
               </label>
             </div>
 
@@ -474,9 +476,9 @@ function printAreaDims(area) {
               <table class="w-full text-sm">
                 <thead class="bg-sidebar-bg text-xs text-text-secondary sticky top-0">
                   <tr>
-                    <th class="px-3 py-2 text-left">Color</th>
-                    <th class="px-3 py-2 text-center">PC Class</th>
-                    <th class="px-3 py-2 text-center">Your Class</th>
+                    <th class="px-3 py-2 text-left">{{ t('catalog.colorLabel') }}</th>
+                    <th class="px-3 py-2 text-center">{{ t('catalog.pcClass') }}</th>
+                    <th class="px-3 py-2 text-center">{{ t('catalog.yourClass') }}</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-card-border">
@@ -486,7 +488,7 @@ function printAreaDims(area) {
                     <td class="px-3 py-2 text-center">
                       <span class="text-xs px-2 py-0.5 rounded-full"
                         :class="c.pc_is_dark ? 'bg-gray-800 text-white' : 'bg-gray-100 text-gray-600'">
-                        {{ c.pc_is_dark ? 'Dark' : 'Light' }}
+                        {{ c.pc_is_dark ? t('catalog.dark') : t('catalog.light') }}
                       </span>
                     </td>
                     <td class="px-3 py-2 text-center">
@@ -495,8 +497,8 @@ function printAreaDims(area) {
                         :class="c.draft_is_dark !== c.pc_is_dark
                           ? 'border-accent text-accent font-semibold'
                           : 'border-card-border'">
-                        <option :value="true">Dark</option>
-                        <option :value="false">Light</option>
+                        <option :value="true">{{ t('catalog.dark') }}</option>
+                        <option :value="false">{{ t('catalog.light') }}</option>
                       </select>
                     </td>
                   </tr>
@@ -509,13 +511,13 @@ function printAreaDims(area) {
             <button v-if="colorClassChanged"
               @click="saveColorClassification" :disabled="colorClassSaving"
               class="text-xs px-3 py-1.5 rounded-lg bg-accent text-white font-semibold disabled:opacity-50 transition">
-              {{ colorClassSaving ? 'Saving…' : 'Save' }}
+              {{ colorClassSaving ? t('common.saving') : t('common.save') }}
             </button>
           </div>
         </div>
 
         <div class="flex justify-end pt-1">
-          <button @click="detailModal = false" class="btn-secondary text-sm">Close</button>
+          <button @click="detailModal = false" class="btn-secondary text-sm">{{ t('common.close') }}</button>
         </div>
       </div>
     </div>

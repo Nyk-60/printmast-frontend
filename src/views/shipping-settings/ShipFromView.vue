@@ -1,6 +1,9 @@
 <script setup>
 import { reactive, ref, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { shippingApi } from '@/api/endpoints'
+
+const { t } = useI18n()
 
 const error = ref('')
 
@@ -62,7 +65,7 @@ async function saveShipFrom() {
     shipFromEditing.value = false
     setTimeout(() => { shipFromSuccess.value = false }, 3000)
   } catch {
-    error.value = 'Failed to save ship-from address.'
+    error.value = t('shipFrom.saveAddressFailed')
   } finally {
     shipFromSaving.value = false
   }
@@ -80,13 +83,13 @@ onMounted(loadShipFrom)
     <div v-else class="card p-5">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <div class="font-semibold">Ship-From Address</div>
-          <div class="text-xs text-text-muted mt-0.5">Physical location orders ship from. Used for rate calculation and shipping labels.</div>
+          <div class="font-semibold">{{ t('shipFrom.heading') }}</div>
+          <div class="text-xs text-text-muted mt-0.5">{{ t('shipFrom.helperText') }}</div>
         </div>
         <div class="flex items-center gap-2">
-          <span v-if="shipFromSuccess" class="text-xs text-emerald-600 font-medium">✓ Saved</span>
+          <span v-if="shipFromSuccess" class="text-xs text-emerald-600 font-medium">{{ t('shipFrom.savedBadge') }}</span>
           <button v-if="!shipFromEditing" @click="startEditShipFrom"
-            class="btn-secondary text-xs py-1.5 px-3">Edit</button>
+            class="btn-secondary text-xs py-1.5 px-3">{{ t('common.edit') }}</button>
         </div>
       </div>
 
@@ -97,57 +100,57 @@ onMounted(loadShipFrom)
           <div v-if="shipFromForm.ship_from_phone" class="text-text-secondary">{{ shipFromForm.ship_from_phone }}</div>
           <div class="text-text-secondary">{{ shipFromAddressLine() }}</div>
         </div>
-        <div v-else class="text-text-muted italic">No ship-from address set yet.</div>
+        <div v-else class="text-text-muted italic">{{ t('shipFrom.noAddressSet') }}</div>
       </div>
 
       <!-- Edit form -->
       <template v-else>
         <div class="grid grid-cols-2 gap-3 text-sm">
           <div>
-            <label class="text-xs text-text-secondary block mb-1">Sender Name</label>
-            <input v-model="shipFromForm.ship_from_name" type="text" placeholder="e.g. Acme Fulfillment"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipFrom.senderNameLabel') }}</label>
+            <input v-model="shipFromForm.ship_from_name" type="text" :placeholder="t('shipFrom.senderNamePlaceholder')"
               class="w-full rounded-lg border border-card-border px-3 py-2" />
           </div>
           <div>
-            <label class="text-xs text-text-secondary block mb-1">Phone</label>
-            <input v-model="shipFromForm.ship_from_phone" type="text" placeholder="+1 555 000 0000"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipFrom.phoneLabel') }}</label>
+            <input v-model="shipFromForm.ship_from_phone" type="text" :placeholder="t('shipFrom.phonePlaceholder')"
               class="w-full rounded-lg border border-card-border px-3 py-2" />
           </div>
           <div class="col-span-2">
-            <label class="text-xs text-text-secondary block mb-1">Street Address</label>
-            <input v-model="shipFromForm.ship_from_street1" type="text" placeholder="123 Warehouse St"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipFrom.streetAddressLabel') }}</label>
+            <input v-model="shipFromForm.ship_from_street1" type="text" :placeholder="t('shipFrom.streetAddressPlaceholder')"
               class="w-full rounded-lg border border-card-border px-3 py-2" />
           </div>
           <div class="col-span-2">
-            <label class="text-xs text-text-secondary block mb-1">Street Address 2 (optional)</label>
-            <input v-model="shipFromForm.ship_from_street2" type="text" placeholder="Suite 100"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipFrom.streetAddress2Label') }}</label>
+            <input v-model="shipFromForm.ship_from_street2" type="text" :placeholder="t('shipFrom.streetAddress2Placeholder')"
               class="w-full rounded-lg border border-card-border px-3 py-2" />
           </div>
           <div>
-            <label class="text-xs text-text-secondary block mb-1">City</label>
-            <input v-model="shipFromForm.ship_from_city" type="text" placeholder="Dallas"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipFrom.cityLabel') }}</label>
+            <input v-model="shipFromForm.ship_from_city" type="text" :placeholder="t('shipFrom.cityPlaceholder')"
               class="w-full rounded-lg border border-card-border px-3 py-2" />
           </div>
           <div>
-            <label class="text-xs text-text-secondary block mb-1">State</label>
-            <input v-model="shipFromForm.ship_from_state" type="text" placeholder="TX"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipFrom.stateLabel') }}</label>
+            <input v-model="shipFromForm.ship_from_state" type="text" :placeholder="t('shipFrom.statePlaceholder')"
               class="w-full rounded-lg border border-card-border px-3 py-2" />
           </div>
           <div>
-            <label class="text-xs text-text-secondary block mb-1">Postal Code</label>
-            <input v-model="shipFromForm.ship_from_postal_code" type="text" placeholder="75048"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipFrom.postalCodeLabel') }}</label>
+            <input v-model="shipFromForm.ship_from_postal_code" type="text" :placeholder="t('shipFrom.postalCodePlaceholder')"
               class="w-full rounded-lg border border-card-border px-3 py-2" />
           </div>
           <div>
-            <label class="text-xs text-text-secondary block mb-1">Country</label>
-            <input v-model="shipFromForm.ship_from_country" type="text" placeholder="US"
+            <label class="text-xs text-text-secondary block mb-1">{{ t('shipFrom.countryLabel') }}</label>
+            <input v-model="shipFromForm.ship_from_country" type="text" :placeholder="t('shipFrom.countryPlaceholder')"
               class="w-full rounded-lg border border-card-border px-3 py-2" />
           </div>
         </div>
         <div class="mt-4 flex justify-end gap-2">
-          <button @click="cancelEditShipFrom" :disabled="shipFromSaving" class="btn-secondary text-sm">Cancel</button>
+          <button @click="cancelEditShipFrom" :disabled="shipFromSaving" class="btn-secondary text-sm">{{ t('common.cancel') }}</button>
           <button @click="saveShipFrom" :disabled="shipFromSaving" class="btn-primary text-sm">
-            {{ shipFromSaving ? 'Saving…' : 'Save Address' }}
+            {{ shipFromSaving ? t('common.saving') : t('shipFrom.saveAddress') }}
           </button>
         </div>
       </template>

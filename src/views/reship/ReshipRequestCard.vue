@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 const props = defineProps({
   request: { type: Object, required: true },
@@ -7,21 +8,27 @@ const props = defineProps({
 })
 defineEmits(['click'])
 
+const { t } = useI18n()
+
 function statusBadgeClass(status) {
   if (status === 'approved') return 'bg-emerald-100 text-emerald-800'
   if (status === 'rejected') return 'bg-red-100 text-red-700'
   return 'bg-amber-100 text-amber-800'
 }
 
+function statusLabel(status) {
+  return t(`reship.status.${status}`)
+}
+
 const elapsed = computed(() => {
   const created = new Date(props.request.created_at).getTime()
   const mins = Math.max(0, Math.round((props.now - created) / 60000))
-  if (mins < 60) return `${mins}m ago`
+  if (mins < 60) return t('reship.card.elapsedMinutes', { mins })
   const hours = Math.floor(mins / 60)
   const remMins = mins % 60
-  if (hours < 24) return `${hours}h ${remMins}m ago`
+  if (hours < 24) return t('reship.card.elapsedHours', { hours, mins: remMins })
   const days = Math.floor(hours / 24)
-  return `${days}d ${hours % 24}h ago`
+  return t('reship.card.elapsedDays', { days, hours: hours % 24 })
 })
 
 // Flag long-pending requests so the PC notices before it drags on too long.
@@ -33,10 +40,10 @@ const isStale = computed(() => props.request.status === 'pending' && (props.now 
     class="card p-3 text-left w-full transition hover:shadow-md hover:-translate-y-0.5 text-xs">
     <div class="flex items-start justify-between gap-2">
       <div class="min-w-0">
-        <div class="font-semibold truncate">Order {{ request.order_number }}</div>
+        <div class="font-semibold truncate">{{ t('reship.orderLabel', { orderNumber: request.order_number }) }}</div>
         <div class="text-text-secondary truncate">{{ request.sub_user_name }} · {{ request.customer_name }}</div>
       </div>
-      <span class="badge shrink-0" :class="statusBadgeClass(request.status)">{{ request.status }}</span>
+      <span class="badge shrink-0" :class="statusBadgeClass(request.status)">{{ statusLabel(request.status) }}</span>
     </div>
 
     <div class="mt-2 flex flex-wrap gap-1">
@@ -48,10 +55,10 @@ const isStale = computed(() => props.request.status === 'pending' && (props.now 
     </div>
 
     <div v-if="request.request_type === 'refund' && request.status === 'approved'" class="mt-2 text-emerald-700 font-medium">
-      ${{ request.refund_amount }} credited
+      {{ t('reship.card.refundCredited', { amount: request.refund_amount }) }}
     </div>
     <div v-else-if="request.status === 'approved' && !request.shipstation_synced" class="mt-2 text-red-600 font-medium">
-      ⚠ Not sent to ShipStation
+      {{ t('reship.shipstation.notSent') }}
     </div>
 
     <div v-if="request.note" class="mt-2 text-text-secondary line-clamp-2">{{ request.note }}</div>

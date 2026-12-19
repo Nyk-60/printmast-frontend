@@ -1,14 +1,17 @@
 <script setup>
+import { useI18n } from 'vue-i18n'
+
 const props = defineProps({
   invoice: { type: Object, required: true },
   showSubUser: { type: Boolean, default: false },
 })
 defineEmits(['click'])
 
-const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December']
+const { t, tm } = useI18n()
 
 function periodLabel(inv) {
-  return `${MONTHS[inv.period_month - 1]} ${inv.period_year}`
+  const months = tm('invoiceCard.months')
+  return t('invoiceCard.periodLabel', { month: months[inv.period_month - 1], year: inv.period_year })
 }
 
 function statusBadgeClass(status) {
@@ -37,8 +40,8 @@ function statusBadgeClass(status) {
     </div>
 
     <div class="flex items-center justify-between mt-2 text-xs text-text-secondary">
-      <span>{{ invoice.order_count }} order(s)</span>
-      <span>Due {{ invoice.due_date }}</span>
+      <span>{{ t('invoiceCard.orderCount', { count: invoice.order_count }) }}</span>
+      <span>{{ t('invoiceCard.due', { date: invoice.due_date }) }}</span>
     </div>
   </button>
 </template>

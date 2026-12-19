@@ -1,9 +1,11 @@
 <script setup>
 import { ref, reactive, onMounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { financeApi, subUsersApi } from '@/api/endpoints'
 import { usePeriodFilter } from '../finance/usePeriodFilter'
 import PeriodFilterControl from '../finance/PeriodFilterControl.vue'
 
+const { t } = useI18n()
 const filter = usePeriodFilter()
 
 const subUsers  = ref([])
@@ -37,7 +39,7 @@ async function load() {
     pagination.page = data.page
     pagination.page_size = data.page_size
   } catch {
-    error.value = 'Failed to load item report.'
+    error.value = t('pcItemReports.errors.load')
   } finally {
     loading.value = false
   }
@@ -64,7 +66,7 @@ async function download(fmt) {
     a.click()
     URL.revokeObjectURL(url)
   } catch {
-    error.value = 'Download failed. Please try again.'
+    error.value = t('pcItemReports.errors.downloadFailed')
   }
 }
 
@@ -94,45 +96,45 @@ onMounted(() => {
 
     <PeriodFilterControl :filter="filter">
       <div>
-        <label class="text-xs text-text-secondary block mb-1">Sub-User</label>
+        <label class="text-xs text-text-secondary block mb-1">{{ t('pcItemReports.customer') }}</label>
         <select v-model="subUserId" class="rounded-lg border border-card-border px-3 py-2 text-sm">
-          <option value="">All Sub-Users</option>
+          <option value="">{{ t('pcItemReports.allCustomers') }}</option>
           <option v-for="su in subUsers" :key="su.id" :value="su.id">
             {{ su.full_name || su.email }}
           </option>
         </select>
       </div>
-      <button @click="download('csv')"  class="btn-secondary text-sm">↓ CSV</button>
-      <button @click="download('xlsx')" class="btn-secondary text-sm">↓ Excel</button>
+      <button @click="download('csv')"  class="btn-secondary text-sm">{{ t('pcItemReports.downloadCsv') }}</button>
+      <button @click="download('xlsx')" class="btn-secondary text-sm">{{ t('pcItemReports.downloadExcel') }}</button>
     </PeriodFilterControl>
 
     <div class="card overflow-hidden">
       <div class="flex items-center justify-between px-5 py-3 border-b border-card-border">
-        <h3 class="font-semibold">Item Report</h3>
-        <span class="text-xs text-text-secondary">{{ pagination.count }} total</span>
+        <h3 class="font-semibold">{{ t('pcItemReports.itemReport') }}</h3>
+        <span class="text-xs text-text-secondary">{{ t('pcItemReports.totalCount', { count: pagination.count }) }}</span>
       </div>
 
-      <div v-if="loading" class="px-5 py-10 text-center text-text-secondary text-sm">Loading…</div>
+      <div v-if="loading" class="px-5 py-10 text-center text-text-secondary text-sm">{{ t('common.loading') }}</div>
       <div v-else-if="!transactions.length" class="px-5 py-10 text-center text-text-secondary text-sm">
-        No records found.
+        {{ t('pcItemReports.noRecords') }}
       </div>
 
       <div v-else class="overflow-x-auto">
       <table class="w-full text-xs">
         <thead class="bg-sidebar-bg text-text-secondary">
           <tr>
-            <th class="text-left px-3 py-2 whitespace-nowrap">Transaction ID</th>
-            <th class="text-left px-3 py-2 whitespace-nowrap">User</th>
-            <th class="text-left px-3 py-2 whitespace-nowrap">Order No</th>
-            <th class="text-left px-3 py-2 whitespace-nowrap">Shop</th>
-            <th class="text-left px-3 py-2 whitespace-nowrap">PC Local Time</th>
-            <th class="text-left px-3 py-2 whitespace-nowrap">User Local Time</th>
-            <th class="text-left px-3 py-2 whitespace-nowrap">Type</th>
-            <th class="text-left px-3 py-2">Product/Service</th>
-            <th class="text-right px-3 py-2 whitespace-nowrap">Qty</th>
-            <th class="text-left px-3 py-2">Size</th>
-            <th class="text-left px-3 py-2">Color</th>
-            <th class="text-right px-3 py-2 whitespace-nowrap">Amount</th>
+            <th class="text-left px-3 py-2 whitespace-nowrap">{{ t('pcItemReports.columns.transactionId') }}</th>
+            <th class="text-left px-3 py-2 whitespace-nowrap">{{ t('pcItemReports.columns.user') }}</th>
+            <th class="text-left px-3 py-2 whitespace-nowrap">{{ t('pcItemReports.columns.orderNo') }}</th>
+            <th class="text-left px-3 py-2 whitespace-nowrap">{{ t('pcItemReports.columns.shop') }}</th>
+            <th class="text-left px-3 py-2 whitespace-nowrap">{{ t('pcItemReports.columns.pcLocalTime') }}</th>
+            <th class="text-left px-3 py-2 whitespace-nowrap">{{ t('pcItemReports.columns.userLocalTime') }}</th>
+            <th class="text-left px-3 py-2 whitespace-nowrap">{{ t('pcItemReports.columns.type') }}</th>
+            <th class="text-left px-3 py-2">{{ t('pcItemReports.columns.productService') }}</th>
+            <th class="text-right px-3 py-2 whitespace-nowrap">{{ t('pcItemReports.columns.qty') }}</th>
+            <th class="text-left px-3 py-2">{{ t('pcItemReports.columns.size') }}</th>
+            <th class="text-left px-3 py-2">{{ t('pcItemReports.columns.color') }}</th>
+            <th class="text-right px-3 py-2 whitespace-nowrap">{{ t('pcItemReports.columns.amount') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -159,17 +161,17 @@ onMounted(() => {
       <div v-if="Math.ceil(pagination.count / pagination.page_size) > 1"
         class="flex items-center justify-between px-5 py-3 border-t border-card-border text-sm">
         <span class="text-text-secondary">
-          Page {{ pagination.page }} of {{ Math.ceil(pagination.count / pagination.page_size) }}
+          {{ t('pcItemReports.pageOf', { page: pagination.page, total: Math.ceil(pagination.count / pagination.page_size) }) }}
         </span>
         <div class="flex gap-1">
           <button @click="goPage(pagination.page - 1)" :disabled="pagination.page === 1"
             class="px-3 py-1 rounded border border-card-border disabled:opacity-40 hover:bg-sidebar-bg transition text-xs">
-            ‹ Prev
+            {{ t('pcItemReports.prev') }}
           </button>
           <button @click="goPage(pagination.page + 1)"
             :disabled="pagination.page >= Math.ceil(pagination.count / pagination.page_size)"
             class="px-3 py-1 rounded border border-card-border disabled:opacity-40 hover:bg-sidebar-bg transition text-xs">
-            Next ›
+            {{ t('pcItemReports.next') }}
           </button>
         </div>
       </div>

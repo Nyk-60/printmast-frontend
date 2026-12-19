@@ -1,28 +1,34 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { reshipApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import iconSelf from '@/assets/icons/reship-self.png'
 import iconPc from '@/assets/icons/reship-pc.png'
 import iconRefund from '@/assets/icons/refund.png'
+import { usePasteImages } from '@/composables/usePasteImages'
+import ImageLightbox from '@/components/ui/ImageLightbox.vue'
 
 const props = defineProps({
   order: { type: Object, default: null },
 })
 const emit = defineEmits(['close', 'created'])
 
+const lightboxUrl = ref(null)
+
+const { t } = useI18n()
 const auth = useAuthStore()
 
-const REASONS = [
-  { value: 'wrong_product',  label: 'Wrong product/color/size sent' },
-  { value: 'bad_print',      label: 'Wrong or missing print' },
-  { value: 'package_mixup',  label: 'Package mix-up' },
-  { value: 'defective',      label: 'Defective item' },
-]
-const LOST_SHIPMENT = { value: 'lost_shipment', label: 'Lost shipment' }
+const REASONS = computed(() => [
+  { value: 'wrong_product',  label: t('reship.reasons.wrongProduct') },
+  { value: 'bad_print',      label: t('reship.reasons.badPrint') },
+  { value: 'package_mixup',  label: t('reship.reasons.packageMixup') },
+  { value: 'defective',      label: t('reship.reasons.defective') },
+])
+const LOST_SHIPMENT = computed(() => ({ value: 'lost_shipment', label: t('reship.reasons.lostShipment') }))
 const reasonOptions = computed(() => {
   const canReportLost = auth.user?.profile?.can_report_lost_shipment
-  return canReportLost ? [...REASONS, LOST_SHIPMENT] : REASONS
+  return canReportLost ? [...REASONS.value, LOST_SHIPMENT.value] : REASONS.value
 })
 
 const ADDRESS_FIELDS = [
@@ -90,11 +96,11 @@ function addFiles(fileList) {
   error.value = ''
   for (const f of Array.from(fileList || [])) {
     if (!ACCEPTED.includes(f.type) && !/\.(jpe?g|png|pdf)$/i.test(f.name)) {
-      error.value = `"${f.name}" is not a JPG, PNG, or PDF file.`
+      error.value = t('reship.modal.fileTypeError', { name: f.name })
       continue
     }
     if (f.size > MAX_BYTES) {
-      error.value = `"${f.name}" is too large (${(f.size / 1024 / 1024).toFixed(1)} MB). Maximum is 20 MB.`
+      error.value = t('reship.modal.fileTooLarge', { name: f.name, size: (f.size / 1024 / 1024).toFixed(1) })
       continue
     }
     files.value.push({
@@ -107,6 +113,10 @@ function addFiles(fileList) {
 function removeFile(idx) {
   files.value.splice(idx, 1)
 }
+
+// Paste a screenshot (Ctrl+V) anywhere on this modal and it's added as
+// evidence, same as picking it from the file dialog or dropping it.
+usePasteImages(computed(() => !!props.order), addFiles)
 
 // Discount/adjustment lines (negative price) aren't reshippable products — same filter OrdersView uses.
 const reshippableItems = computed(() =>
@@ -129,18 +139,19 @@ const addressOverride = computed(() => {
   return Object.keys(out).length ? out : null
 })
 
-const submitLabel = computed(() => (faultType.value === 'self' ? 'Create' : 'Send'))
+const submitLabel = computed(() => (faultType.value === 'self' ? t('reship.modal.createLabel') : t('reship.modal.sendLabel')))
+const actionWord = computed(() => (requestType.value === 'refund' ? t('reship.actionRefund') : t('reship.actionReship')))
 
 async function submit() {
   error.value = ''
   if (!selectedItems.value.length) {
-    error.value = `Select at least one item to ${requestType.value === 'refund' ? 'refund' : 'reship'}.`
+    error.value = t('reship.modal.selectAtLeastOneItem', { action: actionWord.value })
     return
   }
   if (faultType.value === 'pc') {
     for (const it of selectedItems.value) {
       if (!selected.value[it.id].reason) {
-        error.value = 'Select a reason for every checked item.'
+        error.value = t('reship.modal.selectReasonForEveryItem')
         return
       }
     }
@@ -177,7 +188,7 @@ async function submit() {
       || e?.response?.data?.items
       || e?.response?.data?.fault_type
       || e?.response?.data?.address_override
-      || 'Failed to create reship request.'
+      || t('reship.modal.createFailed')
   } finally {
     submitting.value = false
   }
@@ -192,36 +203,37 @@ async function submit() {
         <!-- Result screen — shown after a successful submit, in place of the form -->
         <template v-if="result">
           <div class="flex items-center justify-between">
-            <h3 class="font-semibold text-xl">Reship request submitted</h3>
+            <h3 class="font-semibold text-xl">{{ t('reship.modal.submitted') }}</h3>
             <button @click="$emit('close')" class="text-text-muted hover:text-text-secondary">✕</button>
           </div>
 
           <div v-if="result.status === 'pending'" class="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-base text-amber-800">
-            Sent to the print center for approval. You'll be notified once it's resolved.
+            {{ t('reship.modal.sentForApproval') }}
           </div>
 
           <template v-else>
             <div class="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-base text-emerald-800">
-              Reship order <span class="font-medium">{{ result.new_order_number }}</span> created — it's in New Orders.
+              <i18n-t keypath="reship.modal.reshipOrderCreated" tag="span">
+                <template #orderNumber><span class="font-medium">{{ result.new_order_number }}</span></template>
+              </i18n-t>
             </div>
             <div v-if="result.shipstation_synced" class="rounded-lg bg-emerald-50 border border-emerald-200 px-4 py-3 text-base text-emerald-800">
-              ✓ Sent to ShipStation.
+              {{ t('reship.modal.sentToShipStation') }}
             </div>
             <div v-else class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-base text-red-700">
-              ⚠ Could not be sent to ShipStation ({{ result.shipstation_sync_error }}). The order itself was created and can
-              still be sent to print — you (or the print center) can retry the ShipStation push from Reship Requests.
+              {{ t('reship.modal.shipstationFailed', { error: result.shipstation_sync_error }) }}
             </div>
           </template>
 
-          <button @click="$emit('close')" class="btn-primary w-full text-lg">Done</button>
+          <button @click="$emit('close')" class="btn-primary w-full text-lg">{{ t('reship.modal.done') }}</button>
         </template>
 
         <template v-else>
         <div class="flex items-center justify-between">
-          <h3 class="font-semibold text-xl">Create Reship Request</h3>
+          <h3 class="font-semibold text-xl">{{ t('reship.modal.createTitle') }}</h3>
           <button @click="$emit('close')" class="text-text-muted hover:text-text-secondary">✕</button>
         </div>
-        <div class="text-base text-text-secondary -mt-3">Order {{ order.shipstation_order_number }}</div>
+        <div class="text-base text-text-secondary -mt-3">{{ t('reship.orderLabel', { orderNumber: order.shipstation_order_number }) }}</div>
 
         <div v-if="error" class="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-base text-red-700">
           {{ error }}
@@ -232,31 +244,31 @@ async function submit() {
           <button @click="chooseMode('self')"
             class="card p-5 flex flex-col items-center text-center hover:border-accent/50 transition">
             <img :src="iconSelf" class="w-14 h-14 mb-2" />
-            <div class="font-semibold text-lg">My mistake</div>
-            <div class="text-base text-text-secondary mt-1">No approval needed — charged normally, new rate.</div>
+            <div class="font-semibold text-lg">{{ t('reship.modal.myMistakeTitle') }}</div>
+            <div class="text-base text-text-secondary mt-1">{{ t('reship.modal.myMistakeDesc') }}</div>
           </button>
           <button @click="chooseMode('pc')"
             class="card p-5 flex flex-col items-center text-center hover:border-accent/50 transition">
             <img :src="iconPc" class="w-14 h-14 mb-2" />
-            <div class="font-semibold text-lg">Print center's mistake</div>
-            <div class="text-base text-text-secondary mt-1">Sent for approval, free of charge once approved.</div>
+            <div class="font-semibold text-lg">{{ t('reship.modal.pcMistakeTitle') }}</div>
+            <div class="text-base text-text-secondary mt-1">{{ t('reship.modal.pcMistakeDesc') }}</div>
           </button>
           <button @click="chooseMode('refund')" :disabled="!canRefund"
-            :title="canRefund ? '' : 'Only available once the order has shipped'"
+            :title="canRefund ? '' : t('reship.modal.onlyAfterShipped')"
             class="card p-5 flex flex-col items-center text-center hover:border-accent/50 transition disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-card-border">
             <img :src="iconRefund" class="w-14 h-14 mb-2" />
-            <div class="font-semibold text-lg">Refund request</div>
+            <div class="font-semibold text-lg">{{ t('reship.modal.refundRequestTitle') }}</div>
             <div class="text-base text-text-secondary mt-1">
-              {{ canRefund ? 'Customer wants a refund, not a reship — sent for approval, credited to your balance.' : 'Only available once the order has shipped.' }}
+              {{ canRefund ? t('reship.modal.refundRequestDesc') : t('reship.modal.onlyAfterShipped') }}
             </div>
           </button>
         </div>
 
         <!-- Step 2: items + details -->
         <template v-else>
-          <button @click="requestType = ''; faultType = ''" class="text-base text-accent hover:underline">‹ Back</button>
+          <button @click="requestType = ''; faultType = ''" class="text-base text-accent hover:underline">{{ t('reship.modal.back') }}</button>
 
-          <div class="text-base text-text-secondary">Select the item(s) to {{ requestType === 'refund' ? 'refund' : 'reship' }}</div>
+          <div class="text-base text-text-secondary">{{ t('reship.modal.selectItemsTo', { action: actionWord }) }}</div>
 
           <div class="space-y-2">
             <div v-for="it in reshippableItems" :key="it.id"
@@ -269,14 +281,14 @@ async function submit() {
                   <div v-if="it.pc_product_name" class="text-base text-accent font-medium mt-0.5">{{ it.pc_product_name }}</div>
                   <div class="text-base text-text-secondary mt-1">
                     {{ [it.pc_variant_size, it.pc_variant_color].filter(Boolean).join(' / ') }}
-                    · Qty on order: {{ it.quantity }}
+                    · {{ t('reship.modal.qtyOnOrder', { qty: it.quantity }) }}
                   </div>
                 </div>
               </label>
 
               <div v-if="selected[it.id]?.checked" class="mt-3 pl-9 space-y-2">
                 <div class="flex items-center gap-2">
-                  <label class="text-base text-text-secondary">{{ requestType === 'refund' ? 'Qty to refund' : 'Qty to reship' }}</label>
+                  <label class="text-base text-text-secondary">{{ t('reship.modal.qtyTo', { action: actionWord }) }}</label>
                   <input type="number" min="1" :max="it.quantity" v-model.number="selected[it.id].quantity"
                     @change="clampQuantity(it)"
                     class="w-20 rounded-lg border border-card-border px-2 py-1.5 text-base" />
@@ -284,12 +296,12 @@ async function submit() {
                 <div v-if="faultType === 'pc'">
                   <select v-model="selected[it.id].reason"
                     class="w-full rounded-lg border border-card-border px-3 py-2 text-base">
-                    <option value="">Select a reason…</option>
+                    <option value="">{{ t('reship.modal.selectReasonPlaceholder') }}</option>
                     <option v-for="r in reasonOptions" :key="r.value" :value="r.value">{{ r.label }}</option>
                   </select>
                 </div>
                 <div v-if="requestType !== 'refund'">
-                  <label class="text-base text-text-secondary block mb-1">Personalization (optional — edit only if it needs to change)</label>
+                  <label class="text-base text-text-secondary block mb-1">{{ t('reship.modal.personalizationLabel') }}</label>
                   <input type="text" v-model="selected[it.id].personalization"
                     class="w-full rounded-lg border border-card-border px-2 py-1.5 text-base" />
                 </div>
@@ -298,58 +310,59 @@ async function submit() {
           </div>
 
           <div>
-            <label class="text-base text-text-secondary block mb-1">Note (optional)</label>
+            <label class="text-base text-text-secondary block mb-1">{{ t('reship.modal.noteLabel') }}</label>
             <textarea v-model="note" rows="2"
               class="w-full rounded-lg border border-card-border px-3 py-2 text-base"
-              placeholder="Anything else to add…"></textarea>
+              :placeholder="t('reship.modal.notePlaceholder')"></textarea>
           </div>
 
           <div v-if="requestType !== 'refund'" class="border border-card-border rounded-lg">
             <button type="button" @click="showAddressEdit = !showAddressEdit"
               class="w-full flex items-center justify-between px-3 py-2 text-base text-text-secondary">
-              <span>Ship to a different / corrected address (optional)</span>
+              <span>{{ t('reship.modal.addressToggle') }}</span>
               <span>{{ showAddressEdit ? '▲' : '▼' }}</span>
             </button>
             <div v-if="showAddressEdit" class="px-3 pb-3 space-y-2">
-              <input v-model="addressEdit.ship_to_name" placeholder="Full name"
+              <input v-model="addressEdit.ship_to_name" :placeholder="t('reship.modal.addressFullName')"
                 class="w-full rounded-lg border border-card-border px-2 py-1.5 text-base" />
-              <input v-model="addressEdit.ship_to_company" placeholder="Company (optional)"
+              <input v-model="addressEdit.ship_to_company" :placeholder="t('reship.modal.addressCompany')"
                 class="w-full rounded-lg border border-card-border px-2 py-1.5 text-base" />
-              <input v-model="addressEdit.ship_to_address1" placeholder="Address line 1"
+              <input v-model="addressEdit.ship_to_address1" :placeholder="t('reship.modal.addressLine1')"
                 class="w-full rounded-lg border border-card-border px-2 py-1.5 text-base" />
-              <input v-model="addressEdit.ship_to_address2" placeholder="Address line 2 (optional)"
+              <input v-model="addressEdit.ship_to_address2" :placeholder="t('reship.modal.addressLine2')"
                 class="w-full rounded-lg border border-card-border px-2 py-1.5 text-base" />
               <div class="grid grid-cols-2 gap-2">
-                <input v-model="addressEdit.ship_to_city" placeholder="City"
+                <input v-model="addressEdit.ship_to_city" :placeholder="t('reship.modal.addressCity')"
                   class="rounded-lg border border-card-border px-2 py-1.5 text-base" />
-                <input v-model="addressEdit.ship_to_state" placeholder="State"
+                <input v-model="addressEdit.ship_to_state" :placeholder="t('reship.modal.addressState')"
                   class="rounded-lg border border-card-border px-2 py-1.5 text-base" />
               </div>
               <div class="grid grid-cols-2 gap-2">
-                <input v-model="addressEdit.ship_to_postal_code" placeholder="Postal code"
+                <input v-model="addressEdit.ship_to_postal_code" :placeholder="t('reship.modal.addressPostalCode')"
                   class="rounded-lg border border-card-border px-2 py-1.5 text-base" />
-                <input v-model="addressEdit.ship_to_country" placeholder="Country (e.g. US)"
+                <input v-model="addressEdit.ship_to_country" :placeholder="t('reship.modal.addressCountry')"
                   class="rounded-lg border border-card-border px-2 py-1.5 text-base" />
               </div>
-              <input v-model="addressEdit.ship_to_phone" placeholder="Phone (optional)"
+              <input v-model="addressEdit.ship_to_phone" :placeholder="t('reship.modal.addressPhone')"
                 class="w-full rounded-lg border border-card-border px-2 py-1.5 text-base" />
             </div>
           </div>
 
           <div>
-            <label class="text-base text-text-secondary block mb-1">Photos / evidence (optional)</label>
+            <label class="text-base text-text-secondary block mb-1">{{ t('reship.modal.evidenceLabel') }}</label>
             <div @dragover.prevent="dragOver = true" @dragleave.prevent="dragOver = false"
               @drop.prevent="dragOver = false; addFiles($event.dataTransfer.files)"
               class="border-2 border-dashed rounded-lg p-4 text-center text-base text-text-secondary cursor-pointer transition"
               :class="dragOver ? 'border-accent bg-accent-light/20' : 'border-card-border'"
               @click="$refs.fileInput.click()">
-              Drag & drop JPG, PNG, or PDF files here, or click to choose
+              {{ t('reship.modal.dropzoneText') }}
               <input ref="fileInput" type="file" multiple accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
                 class="hidden" @change="addFiles($event.target.files); $event.target.value = ''" />
             </div>
             <div v-if="files.length" class="flex flex-wrap gap-2 mt-2">
               <div v-for="(f, idx) in files" :key="idx" class="relative">
-                <img v-if="f.preview" :src="f.preview" class="w-14 h-14 rounded object-cover border border-card-border" />
+                <img v-if="f.preview" :src="f.preview" @click="lightboxUrl = f.preview"
+                  class="w-14 h-14 rounded object-cover border border-card-border cursor-pointer hover:opacity-80 transition" />
                 <div v-else class="w-14 h-14 rounded border border-card-border flex items-center justify-center text-xs text-text-secondary px-1 text-center">
                   {{ f.file.name }}
                 </div>
@@ -360,7 +373,7 @@ async function submit() {
           </div>
 
           <div class="flex gap-3 pt-2">
-            <button @click="$emit('close')" class="btn-secondary flex-1 text-lg">Cancel</button>
+            <button @click="$emit('close')" class="btn-secondary flex-1 text-lg">{{ t('common.cancel') }}</button>
             <button @click="submit" :disabled="submitting" class="btn-primary flex-1 text-lg">
               {{ submitting ? '…' : submitLabel }}
             </button>
@@ -371,4 +384,6 @@ async function submit() {
       </div>
     </div>
   </Teleport>
+
+  <ImageLightbox :url="lightboxUrl" @close="lightboxUrl = null" />
 </template>

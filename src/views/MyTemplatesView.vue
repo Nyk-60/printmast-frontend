@@ -1,10 +1,12 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ordersApi, catalogApi, shippingApi } from '@/api/endpoints'
 import { confirmDialog } from '@/composables/useConfirm'
 import { useAuthStore } from '@/stores/auth'
 
 const auth  = useAuthStore()
+const { t }  = useI18n()
 const error = ref('')
 
 // ── Stores (alphabetical buttons) + which one is open ─────────────────────────
@@ -29,10 +31,21 @@ function backToStores() {
 const categories = ref([])
 const brands      = ref([])
 
+async function fetchAllStores() {
+  let page = 1, results = []
+  while (true) {
+    const { data } = await shippingApi.stores({ page, page_size: 100 })
+    const items = data.results ?? data
+    results = results.concat(items)
+    if (!data.next) break
+    page++
+  }
+  return results
+}
+
 onMounted(async () => {
   try {
-    const { data } = await shippingApi.stores()
-    stores.value = data.results ?? data
+    stores.value = await fetchAllStores()
   } catch { stores.value = [] }
   try {
     const { data } = await catalogApi.categories()
@@ -115,8 +128,11 @@ const maxVariationCols = computed(() =>
 
 async function deleteMappingRow(m) {
   if (!(await confirmDialog({
-    title: 'Delete this mapping?',
-    message: `"${formatVariant(m.marketplace_variant)}" will stop auto-matching for ${selectedStore.value?.name}.`,
+    title: t('myTemplates.deleteMapping.title'),
+    message: t('myTemplates.deleteMapping.message', {
+      variant: formatVariant(m.marketplace_variant),
+      store: selectedStore.value?.name,
+    }),
     danger: true,
   }))) return
   try {
@@ -124,7 +140,7 @@ async function deleteMappingRow(m) {
     mappings.value = mappings.value.filter((x) => x.id !== m.id)
     mappingsCount.value -= 1
   } catch {
-    error.value = 'Delete failed.'
+    error.value = t('myTemplates.deleteFailed')
   }
 }
 
@@ -182,7 +198,7 @@ async function saveEditMapping() {
     editModal.value = false
     fetchMappings()
   } catch {
-    error.value = 'Update failed.'
+    error.value = t('myTemplates.updateFailed')
   } finally {
     editSaving.value = false
   }
@@ -210,7 +226,7 @@ async function downloadCurrent() {
     link.click()
     URL.revokeObjectURL(url)
   } catch {
-    error.value = 'Download failed.'
+    error.value = t('myTemplates.downloadFailed')
   } finally {
     downloading.value = false
   }
@@ -253,11 +269,11 @@ function validateAndSetFile(file) {
   fillFile.value = null
   if (!file) return
   if (!/\.xlsx?$/i.test(file.name)) {
-    fillFileError.value = 'This file must be an Excel file (.xlsx).'
+    fillFileError.value = t('myTemplates.uploadFlow.fileNotExcel')
     return
   }
   if (file.name.trim().toLowerCase() !== expectedFilename().toLowerCase()) {
-    fillFileError.value = `This file must be named "${expectedFilename()}" — download the current template above first, then upload that same file back.`
+    fillFileError.value = t('myTemplates.uploadFlow.fileWrongName', { name: expectedFilename() })
     return
   }
   fillFile.value = file
@@ -283,7 +299,7 @@ async function runPreview() {
     fillPreview.value = data
     fillSummaryModal.value = true
   } catch (e) {
-    error.value = e?.response?.data?.detail ?? 'Could not read this file.'
+    error.value = e?.response?.data?.detail ?? t('myTemplates.uploadFlow.couldNotReadFile')
   } finally {
     fillPreviewing.value = false
   }
@@ -306,7 +322,7 @@ async function saveFill() {
     fetchMappings()
     if (showHistory.value) fetchHistory()
   } catch (e) {
-    error.value = e?.response?.data?.detail ?? 'Upload failed.'
+    error.value = e?.response?.data?.detail ?? t('myTemplates.uploadFlow.uploadFailed')
   } finally {
     fillSaving.value = false
   }
@@ -359,14 +375,13 @@ function loadMoreHistory() {
   fetchHistory(true)
 }
 function formatLogTime(iso) {
-  return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  // Always English regardless of the viewer's OS/browser locale.
+  return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 </script>
 
 <template>
   <div class="space-y-6">
-
-    <h1 class="text-2xl font-bold tracking-tight">Matching Settings</h1>
 
     <!-- Error -->
     <div v-if="error"
@@ -377,8 +392,8 @@ function formatLogTime(iso) {
 
     <!-- ── Store picker ──────────────────────────────────────────────────────── -->
     <div v-if="!selectedStoreId">
-      <h2 class="text-sm font-bold text-text-primary uppercase tracking-wide mb-2">Stores</h2>
-      <div v-if="!storesSorted.length" class="text-sm text-text-muted">No stores assigned yet.</div>
+      <h2 class="text-sm font-bold text-text-primary uppercase tracking-wide mb-2">{{ t('myTemplates.stores.heading') }}</h2>
+      <div v-if="!storesSorted.length" class="text-sm text-text-muted">{{ t('myTemplates.stores.empty') }}</div>
       <div v-else class="flex flex-wrap gap-2">
         <button v-for="s in storesSorted" :key="s.id" @click="selectStore(s)"
           class="min-w-[140px] px-4 py-3 rounded-xl border border-card-border bg-white text-left text-sm font-semibold hover:border-accent hover:bg-accent-light transition">
@@ -392,7 +407,7 @@ function formatLogTime(iso) {
       <div class="flex items-center gap-3">
         <button @click="backToStores"
           class="text-sm font-medium text-text-secondary hover:text-text-primary flex items-center gap-1">
-          ← Back to stores
+          ← {{ t('myTemplates.backToStores') }}
         </button>
         <h2 class="text-lg font-bold">{{ selectedStore?.name }}</h2>
       </div>
@@ -400,17 +415,17 @@ function formatLogTime(iso) {
       <div class="card p-5 space-y-4">
         <div class="flex items-start justify-between gap-3 flex-wrap">
           <h3 class="text-sm font-bold text-text-primary uppercase tracking-wide pt-1.5">
-            Saved Mappings
+            {{ t('myTemplates.savedMappings.heading') }}
             <span class="font-normal text-text-secondary">({{ mappingsCount }})</span>
           </h3>
           <div class="flex gap-2">
             <button @click="downloadCurrent" :disabled="downloading"
               class="text-xs font-medium px-2.5 py-1.5 rounded-lg border border-card-border hover:bg-sidebar-bg transition disabled:opacity-50">
-              {{ downloading ? 'Downloading…' : 'Download Current Records' }}
+              {{ downloading ? t('myTemplates.savedMappings.downloading') : t('myTemplates.savedMappings.downloadCurrent') }}
             </button>
             <button v-if="!auth.isTeamMember" @click="openFill"
               class="btn-primary text-xs px-3 py-1.5">
-              Upload Template
+              {{ t('myTemplates.savedMappings.uploadTemplate') }}
             </button>
           </div>
         </div>
@@ -418,28 +433,28 @@ function formatLogTime(iso) {
         <div class="flex flex-wrap gap-2">
           <select v-model="mappingCategory" @change="searchMappings"
             class="rounded-lg border border-card-border px-3 py-2 text-sm bg-white">
-            <option value="">All Categories</option>
+            <option value="">{{ t('myTemplates.savedMappings.allCategories') }}</option>
             <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option>
           </select>
           <select v-model="mappingBrand" @change="searchMappings"
             class="rounded-lg border border-card-border px-3 py-2 text-sm bg-white">
-            <option value="">All Brands</option>
+            <option value="">{{ t('myTemplates.savedMappings.allBrands') }}</option>
             <option v-for="b in brands" :key="b.id" :value="b.id">{{ b.name }}</option>
           </select>
           <input v-model="mappingSearch" @keyup.enter="searchMappings"
-            placeholder="Search size, color, brand, variation…"
+            :placeholder="t('myTemplates.savedMappings.searchPlaceholder')"
             class="flex-1 min-w-[200px] rounded-lg border border-card-border px-3 py-2 text-sm" />
-          <button @click="searchMappings" class="btn-secondary text-sm px-4">Search</button>
+          <button @click="searchMappings" class="btn-secondary text-sm px-4">{{ t('myTemplates.savedMappings.search') }}</button>
         </div>
 
-        <div v-if="mappingsLoading" class="text-sm text-text-secondary py-4 text-center">Loading…</div>
-        <div v-else-if="!mappings.length" class="text-sm text-text-muted py-4 text-center">No saved mappings</div>
+        <div v-if="mappingsLoading" class="text-sm text-text-secondary py-4 text-center">{{ t('myTemplates.savedMappings.loading') }}</div>
+        <div v-else-if="!mappings.length" class="text-sm text-text-muted py-4 text-center">{{ t('myTemplates.savedMappings.empty') }}</div>
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead>
               <tr class="text-left text-xs font-semibold text-text-muted uppercase border-b border-card-border">
-                <th v-for="i in maxVariationCols" :key="`vh-${i}`" class="py-2 pr-2 whitespace-nowrap">Variation {{ i }}</th>
-                <th class="py-2 pr-2">Catalog Product</th>
+                <th v-for="i in maxVariationCols" :key="`vh-${i}`" class="py-2 pr-2 whitespace-nowrap">{{ t('myTemplates.savedMappings.variationColumn', { n: i }) }}</th>
+                <th class="py-2 pr-2">{{ t('myTemplates.savedMappings.catalogProduct') }}</th>
                 <th class="py-2 pr-2"></th>
               </tr>
             </thead>
@@ -459,8 +474,8 @@ function formatLogTime(iso) {
                   </span>
                 </td>
                 <td class="py-2 pr-2 text-right whitespace-nowrap">
-                  <button @click="openEditMapping(m)" class="text-xs font-semibold text-accent hover:underline mr-3">Change</button>
-                  <button @click="deleteMappingRow(m)" class="text-xs font-semibold text-red-600 hover:underline">Delete</button>
+                  <button @click="openEditMapping(m)" class="text-xs font-semibold text-accent hover:underline mr-3">{{ t('myTemplates.savedMappings.change') }}</button>
+                  <button @click="deleteMappingRow(m)" class="text-xs font-semibold text-red-600 hover:underline">{{ t('myTemplates.savedMappings.delete') }}</button>
                 </td>
               </tr>
             </tbody>
@@ -468,41 +483,41 @@ function formatLogTime(iso) {
         </div>
 
         <div v-if="mappings.length" class="flex items-center justify-between text-xs text-text-secondary pt-1">
-          <span>Showing {{ mappings.length }} of {{ mappingsCount }}</span>
+          <span>{{ t('myTemplates.savedMappings.showingOf', { shown: mappings.length, total: mappingsCount }) }}</span>
           <button v-if="mappingsHasNext" @click="loadMoreMappings" :disabled="mappingsLoadingMore"
             class="px-3 py-1.5 rounded-lg border border-card-border hover:bg-sidebar-bg transition disabled:opacity-50">
-            {{ mappingsLoadingMore ? 'Loading…' : 'Show 100 More' }}
+            {{ mappingsLoadingMore ? t('myTemplates.savedMappings.loading') : t('myTemplates.savedMappings.showMore') }}
           </button>
         </div>
 
         <!-- ── Change history ──────────────────────────────────────────────── -->
         <div class="pt-2 border-t border-card-border">
           <button @click="toggleHistory" class="text-xs font-semibold text-accent hover:underline">
-            {{ showHistory ? 'Hide' : 'View' }} change history
+            {{ showHistory ? t('myTemplates.history.hide') : t('myTemplates.history.view') }}
           </button>
           <div v-if="showHistory" class="mt-3">
-            <div v-if="historyLoading" class="text-sm text-text-secondary py-3 text-center">Loading…</div>
+            <div v-if="historyLoading" class="text-sm text-text-secondary py-3 text-center">{{ t('myTemplates.history.loading') }}</div>
             <div v-else-if="!historyEntries.length" class="text-sm text-text-muted py-3 text-center">
-              No updates or deletions logged yet.
+              {{ t('myTemplates.history.empty') }}
             </div>
             <div v-else class="overflow-x-auto">
               <table class="w-full text-sm">
                 <thead>
                   <tr class="text-left text-xs font-semibold text-text-muted uppercase border-b border-card-border">
-                    <th class="py-2 pr-2">When</th>
-                    <th class="py-2 pr-2">Action</th>
-                    <th class="py-2 pr-2">Source</th>
-                    <th class="py-2 pr-2">Change</th>
-                    <th class="py-2 pr-2">By</th>
+                    <th class="py-2 pr-2">{{ t('myTemplates.history.when') }}</th>
+                    <th class="py-2 pr-2">{{ t('myTemplates.history.action') }}</th>
+                    <th class="py-2 pr-2">{{ t('myTemplates.history.source') }}</th>
+                    <th class="py-2 pr-2">{{ t('myTemplates.history.change') }}</th>
+                    <th class="py-2 pr-2">{{ t('myTemplates.history.by') }}</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="h in historyEntries" :key="h.id" class="border-b border-card-border text-xs">
                     <td class="py-2 pr-2 whitespace-nowrap text-text-secondary">{{ formatLogTime(h.created_at) }}</td>
                     <td class="py-2 pr-2 whitespace-nowrap capitalize">{{ h.action }}</td>
-                    <td class="py-2 pr-2 whitespace-nowrap">{{ h.source === 'excel' ? 'Excel Upload' : 'Manual' }}</td>
+                    <td class="py-2 pr-2 whitespace-nowrap">{{ h.source === 'excel' ? t('myTemplates.history.excelUpload') : t('myTemplates.history.manual') }}</td>
                     <td class="py-2 pr-2">
-                      {{ h.old_product }} → <span v-if="h.new_product">{{ h.new_product }}</span><span v-else class="text-red-600">(deleted)</span>
+                      {{ h.old_product }} → <span v-if="h.new_product">{{ h.new_product }}</span><span v-else class="text-red-600">{{ t('myTemplates.history.deletedTag') }}</span>
                     </td>
                     <td class="py-2 pr-2 whitespace-nowrap text-text-secondary">{{ h.actor_name }}</td>
                   </tr>
@@ -510,10 +525,10 @@ function formatLogTime(iso) {
               </table>
             </div>
             <div v-if="historyEntries.length" class="flex items-center justify-between text-xs text-text-secondary pt-2">
-              <span>Showing {{ historyEntries.length }} of {{ historyCount }}</span>
+              <span>{{ t('myTemplates.history.showingOf', { shown: historyEntries.length, total: historyCount }) }}</span>
               <button v-if="historyHasNext" @click="loadMoreHistory" :disabled="historyLoadingMore"
                 class="px-3 py-1.5 rounded-lg border border-card-border hover:bg-sidebar-bg transition disabled:opacity-50">
-                {{ historyLoadingMore ? 'Loading…' : 'Show 100 More' }}
+                {{ historyLoadingMore ? t('myTemplates.history.loading') : t('myTemplates.history.showMore') }}
               </button>
             </div>
           </div>
@@ -532,12 +547,12 @@ function formatLogTime(iso) {
               <path d="M12 9v4m0 4h.01M10.29 3.86l-8.18 14.18A1 1 0 003 19.6h18a1 1 0 00.89-1.56L13.71 3.86a1 1 0 00-1.73 0z" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
             <p class="text-sm text-text-primary font-semibold">
-              You can fill in mappings or change old records by uploading a template file.
+              {{ t('myTemplates.uploadFlow.warningMessage') }}
             </p>
-            <p class="text-sm text-text-secondary">Please double check before saving.</p>
+            <p class="text-sm text-text-secondary">{{ t('myTemplates.uploadFlow.warningNote') }}</p>
             <div class="flex justify-center gap-2 pt-2">
-              <button @click="fillStep = 'closed'" class="btn-secondary text-sm">Cancel</button>
-              <button @click="continueFill" class="btn-primary text-sm">Continue</button>
+              <button @click="fillStep = 'closed'" class="btn-secondary text-sm">{{ t('myTemplates.uploadFlow.cancel') }}</button>
+              <button @click="continueFill" class="btn-primary text-sm">{{ t('myTemplates.uploadFlow.continue') }}</button>
             </div>
           </div>
 
@@ -545,10 +560,10 @@ function formatLogTime(iso) {
           <div v-else-if="fillStep === 'upload'" class="flex flex-col">
             <div class="flex items-start justify-between px-5 py-4 border-b border-card-border">
               <div>
-                <h3 class="font-bold">Upload Template — {{ selectedStore?.name }}</h3>
+                <h3 class="font-bold">{{ t('myTemplates.uploadFlow.uploadTitle', { store: selectedStore?.name }) }}</h3>
                 <ul class="text-xs text-text-secondary mt-1 list-disc list-inside space-y-0.5">
-                  <li>Excel format (.xlsx)</li>
-                  <li>File must be named exactly <strong>"{{ expectedFilename() }}"</strong></li>
+                  <li>{{ t('myTemplates.uploadFlow.excelFormat') }}</li>
+                  <li>{{ t('myTemplates.uploadFlow.fileMustBeNamed', { name: expectedFilename() }) }}</li>
                 </ul>
               </div>
               <button @click="cancelFill" class="text-text-muted hover:text-text-primary text-xl leading-none shrink-0">✕</button>
@@ -560,16 +575,16 @@ function formatLogTime(iso) {
                 class="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-8 cursor-pointer transition"
                 :class="fillDragOver ? 'border-accent bg-accent-light' : 'border-card-border hover:bg-sidebar-bg'">
                 <input type="file" accept=".xlsx,.xls" class="hidden" @change="onFillFileInput" />
-                <span class="text-sm text-text-secondary">Drag & drop the file here, or click to choose</span>
+                <span class="text-sm text-text-secondary">{{ t('myTemplates.uploadFlow.dropHint') }}</span>
                 <span v-if="fillFile" class="text-sm font-semibold text-emerald-700">{{ fillFile.name }}</span>
               </label>
               <div v-if="fillFileError" class="text-xs text-red-600">{{ fillFileError }}</div>
             </div>
 
             <div class="px-5 py-4 border-t border-card-border flex justify-end gap-2">
-              <button @click="cancelFill" class="btn-secondary text-sm">Cancel</button>
+              <button @click="cancelFill" class="btn-secondary text-sm">{{ t('myTemplates.uploadFlow.cancel') }}</button>
               <button @click="runPreview" :disabled="!fillFile || fillPreviewing" class="btn-primary text-sm disabled:opacity-50">
-                {{ fillPreviewing ? 'Reading…' : 'Preview' }}
+                {{ fillPreviewing ? t('myTemplates.uploadFlow.reading') : t('myTemplates.uploadFlow.preview') }}
               </button>
             </div>
           </div>
@@ -578,11 +593,11 @@ function formatLogTime(iso) {
           <div v-else-if="fillStep === 'reviewing'" class="flex flex-col flex-1 overflow-hidden">
             <div class="flex items-start justify-between px-5 py-4 border-b border-card-border shrink-0">
               <div>
-                <h3 class="font-bold">Review before saving</h3>
+                <h3 class="font-bold">{{ t('myTemplates.uploadFlow.reviewTitle') }}</h3>
                 <div class="text-xs text-text-secondary mt-0.5">
-                  <span class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-200 mr-1"></span> new
-                  <span class="inline-block w-2.5 h-2.5 rounded-sm bg-amber-200 ml-3 mr-1"></span> updated
-                  <span class="ml-3">plain = unchanged</span>
+                  <span class="inline-block w-2.5 h-2.5 rounded-sm bg-emerald-200 mr-1"></span> {{ t('myTemplates.uploadFlow.legendNew') }}
+                  <span class="inline-block w-2.5 h-2.5 rounded-sm bg-amber-200 ml-3 mr-1"></span> {{ t('myTemplates.uploadFlow.legendUpdated') }}
+                  <span class="ml-3">{{ t('myTemplates.uploadFlow.legendUnchanged') }}</span>
                 </div>
               </div>
               <button @click="cancelFill" class="text-text-muted hover:text-text-primary text-xl leading-none shrink-0">✕</button>
@@ -592,8 +607,8 @@ function formatLogTime(iso) {
               <table class="w-full text-sm">
                 <thead>
                   <tr class="text-left text-xs font-semibold text-text-muted uppercase border-b border-card-border">
-                    <th v-for="i in reviewMaxCols" :key="`rvh-${i}`" class="py-2 pr-2 whitespace-nowrap">Variation {{ i }}</th>
-                    <th class="py-2 pr-2">Catalog Product</th>
+                    <th v-for="i in reviewMaxCols" :key="`rvh-${i}`" class="py-2 pr-2 whitespace-nowrap">{{ t('myTemplates.savedMappings.variationColumn', { n: i }) }}</th>
+                    <th class="py-2 pr-2">{{ t('myTemplates.savedMappings.catalogProduct') }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -617,9 +632,9 @@ function formatLogTime(iso) {
             </div>
 
             <div class="px-5 py-4 border-t border-card-border shrink-0 flex justify-end gap-2">
-              <button @click="cancelFill" class="btn-secondary text-sm">Cancel</button>
+              <button @click="cancelFill" class="btn-secondary text-sm">{{ t('myTemplates.uploadFlow.cancel') }}</button>
               <button @click="saveFill" :disabled="fillSaving" class="btn-primary text-sm disabled:opacity-50">
-                {{ fillSaving ? 'Saving…' : 'Save' }}
+                {{ fillSaving ? t('myTemplates.uploadFlow.saving') : t('myTemplates.uploadFlow.save') }}
               </button>
             </div>
           </div>
@@ -630,14 +645,16 @@ function formatLogTime(iso) {
       <div v-if="fillSummaryModal" class="fixed inset-0 bg-black/40 flex items-center justify-center z-[60] p-4">
         <div class="bg-white rounded-xl shadow-2xl max-w-sm w-full p-5 text-center space-y-3">
           <p class="text-sm text-text-primary">
-            <strong>{{ fillPreview?.to_create }}</strong> record(s) will be newly created,
-            <strong>{{ fillPreview?.to_update }}</strong> will be updated,
-            <strong>{{ fillPreview?.unchanged }}</strong> stay the same.
+            <i18n-t keypath="myTemplates.summaryModal.message" tag="span">
+              <template #toCreate><strong>{{ fillPreview?.to_create }}</strong></template>
+              <template #toUpdate><strong>{{ fillPreview?.to_update }}</strong></template>
+              <template #unchanged><strong>{{ fillPreview?.unchanged }}</strong></template>
+            </i18n-t>
           </p>
           <ul v-if="fillPreview?.errors?.length" class="text-xs text-amber-700 text-left space-y-0.5 list-disc list-inside">
             <li v-for="(e, i) in fillPreview.errors" :key="i">{{ e }}</li>
           </ul>
-          <button @click="closeSummaryModal" class="btn-primary text-sm w-full">Review Changes</button>
+          <button @click="closeSummaryModal" class="btn-primary text-sm w-full">{{ t('myTemplates.summaryModal.reviewChanges') }}</button>
         </div>
       </div>
     </Teleport>
@@ -648,7 +665,7 @@ function formatLogTime(iso) {
         <div class="relative bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden">
           <div class="flex items-start justify-between px-5 py-4 border-b border-card-border shrink-0">
             <div>
-              <h3 class="font-bold">Change Mapping</h3>
+              <h3 class="font-bold">{{ t('myTemplates.editModal.title') }}</h3>
               <div class="text-xs text-text-secondary mt-0.5">{{ formatVariant(editingMapping?.marketplace_variant) }}</div>
             </div>
             <button @click="editModal = false" class="text-text-muted hover:text-text-primary text-xl leading-none">✕</button>
@@ -656,15 +673,15 @@ function formatLogTime(iso) {
 
           <div class="px-4 py-3 border-b border-card-border shrink-0 flex gap-2">
             <input v-model="editSearch" @keyup.enter="loadEditProducts"
-              placeholder="Search catalog by product name…"
+              :placeholder="t('myTemplates.editModal.searchPlaceholder')"
               class="flex-1 rounded-lg border border-card-border px-3 py-2 text-sm" />
-            <button @click="loadEditProducts" class="btn-secondary text-sm px-4">Search</button>
+            <button @click="loadEditProducts" class="btn-secondary text-sm px-4">{{ t('myTemplates.editModal.search') }}</button>
           </div>
 
           <div class="flex flex-1 overflow-hidden">
             <div class="w-1/2 border-r border-card-border overflow-y-auto">
-              <div v-if="editProductLoad" class="p-4 text-center text-sm text-text-secondary">Loading…</div>
-              <div v-else-if="!editProducts.length" class="p-4 text-center text-sm text-text-muted">No products found</div>
+              <div v-if="editProductLoad" class="p-4 text-center text-sm text-text-secondary">{{ t('myTemplates.editModal.loading') }}</div>
+              <div v-else-if="!editProducts.length" class="p-4 text-center text-sm text-text-muted">{{ t('myTemplates.editModal.noProductsFound') }}</div>
               <button v-else v-for="p in editProducts" :key="p.id" @click="selectEditProduct(p)"
                 class="w-full flex items-stretch gap-3 text-left pr-4 border-b border-card-border text-sm transition hover:bg-sidebar-bg"
                 :class="editSelectedProd?.id === p.id ? 'bg-accent-light' : ''">
@@ -679,9 +696,9 @@ function formatLogTime(iso) {
               </button>
             </div>
             <div class="flex-1 overflow-y-auto">
-              <div v-if="!editSelectedProd" class="p-6 text-center text-sm text-text-muted">← Select a product</div>
-              <div v-else-if="editVariantLoad" class="p-6 text-center text-sm text-text-secondary">Loading variants…</div>
-              <div v-else-if="!editVariants.length" class="p-6 text-center text-sm text-text-muted">No variants</div>
+              <div v-if="!editSelectedProd" class="p-6 text-center text-sm text-text-muted">← {{ t('myTemplates.editModal.selectProduct') }}</div>
+              <div v-else-if="editVariantLoad" class="p-6 text-center text-sm text-text-secondary">{{ t('myTemplates.editModal.loadingVariants') }}</div>
+              <div v-else-if="!editVariants.length" class="p-6 text-center text-sm text-text-muted">{{ t('myTemplates.editModal.noVariants') }}</div>
               <button v-else v-for="v in editVariants" :key="v.id" @click="editSelectedVar = v"
                 class="w-full text-left flex items-center gap-3 px-4 py-3 border-b border-card-border transition hover:bg-sidebar-bg"
                 :class="editSelectedVar?.id === v.id ? 'bg-accent-light' : ''">
@@ -692,10 +709,10 @@ function formatLogTime(iso) {
           </div>
 
           <div class="px-5 py-4 border-t border-card-border shrink-0 flex justify-end gap-2">
-            <button @click="editModal = false" class="btn-secondary text-sm">Cancel</button>
+            <button @click="editModal = false" class="btn-secondary text-sm">{{ t('myTemplates.editModal.cancel') }}</button>
             <button @click="saveEditMapping" :disabled="!editSelectedVar || editSaving"
               class="btn-primary text-sm disabled:opacity-50">
-              {{ editSaving ? 'Saving…' : 'Save' }}
+              {{ editSaving ? t('myTemplates.editModal.saving') : t('myTemplates.editModal.save') }}
             </button>
           </div>
         </div>

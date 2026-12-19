@@ -1,7 +1,10 @@
 <script setup>
 import { ref, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { teamMembersApi, shippingApi } from '@/api/endpoints'
 import { showToast } from '@/composables/useToast'
+
+const { t } = useI18n()
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
@@ -10,18 +13,30 @@ const myStores    = ref([])
 const loading      = ref(true)
 const error        = ref('')
 
+async function fetchAllStores() {
+  let page = 1, results = []
+  while (true) {
+    const { data } = await shippingApi.stores({ page, page_size: 100 })
+    const items = data.results ?? data
+    results = results.concat(items)
+    if (!data.next) break
+    page++
+  }
+  return results
+}
+
 async function load() {
   loading.value = true
   error.value   = ''
   try {
-    const [tmRes, storesRes] = await Promise.all([
+    const [tmRes, allStores] = await Promise.all([
       teamMembersApi.list(),
-      shippingApi.stores(),
+      fetchAllStores(),
     ])
     teamMembers.value = tmRes.data.results ?? tmRes.data
-    myStores.value    = storesRes.data.results ?? storesRes.data
+    myStores.value    = allStores
   } catch {
-    error.value = 'Failed to load team members.'
+    error.value = t('teamMembers.failedToLoadTeamMembers')
   } finally {
     loading.value = false
   }
@@ -47,14 +62,14 @@ async function submitCreate() {
   createError.value   = ''
   try {
     await teamMembersApi.create(createForm.value)
-    showToast('Team member created.')
+    showToast(t('teamMembers.teamMemberCreated'))
     createModal.value = false
     load()
   } catch (e) {
     createError.value = e?.response?.data?.detail
       ?? e?.response?.data?.email?.[0]
       ?? JSON.stringify(e?.response?.data)
-      ?? 'Failed to create team member.'
+      ?? t('teamMembers.failedToCreateTeamMember')
   } finally {
     createLoading.value = false
   }
@@ -82,11 +97,11 @@ async function saveEdit() {
     const payload = { ...editForm.value }
     if (!payload.password) delete payload.password
     await teamMembersApi.update(editTarget.value.id, payload)
-    showToast('Team member updated.')
+    showToast(t('teamMembers.teamMemberUpdated'))
     editModal.value = false
     load()
   } catch {
-    editError.value = 'Failed to save changes.'
+    editError.value = t('teamMembers.failedToSaveChanges')
   } finally {
     editLoading.value = false
   }
@@ -100,10 +115,13 @@ async function toggleActive(tm) {
   togglingId.value = tm.id
   try {
     await teamMembersApi.update(tm.id, { is_active: !tm.is_active })
-    showToast(`${tm.email} ${tm.is_active ? 'deactivated' : 'activated'}.`)
+    showToast(t('teamMembers.toggleActiveToast', {
+      email: tm.email,
+      status: tm.is_active ? t('teamMembers.deactivatedWord') : t('teamMembers.activatedWord'),
+    }))
     load()
   } catch {
-    error.value = 'Toggle failed.'
+    error.value = t('teamMembers.toggleFailed')
   } finally {
     togglingId.value = null
   }
@@ -135,11 +153,11 @@ async function saveStores() {
   storesError.value   = ''
   try {
     await teamMembersApi.setStores(storesTarget.value.id, storesSelected.value)
-    showToast(`Stores updated for ${storesTarget.value.email}.`)
+    showToast(t('teamMembers.storesUpdatedFor', { email: storesTarget.value.email }))
     storesModal.value = false
     load()
   } catch {
-    storesError.value = 'Failed to update stores.'
+    storesError.value = t('teamMembers.failedToUpdateStores')
   } finally {
     storesLoading.value = false
   }
@@ -148,9 +166,8 @@ async function saveStores() {
 
 <template>
   <div class="space-y-6">
-    <div class="flex items-center justify-between">
-      <h1 class="text-2xl font-bold">Team Members</h1>
-      <button @click="openCreate" class="btn-primary text-sm">+ Add Team Member</button>
+    <div class="flex items-center justify-end">
+      <button @click="openCreate" class="btn-primary text-sm">{{ t('teamMembers.addTeamMemberButton') }}</button>
     </div>
 
     <!-- Feedback -->
@@ -164,9 +181,9 @@ async function saveStores() {
     <!-- Empty -->
     <div v-else-if="!teamMembers.length" class="card p-12 text-center text-text-secondary">
       <div class="text-4xl mb-3">🧑‍🤝‍🧑</div>
-      <div class="font-semibold">No team members yet</div>
-      <div class="text-sm mt-1">Give helpers their own login, scoped to only the stores they work on.</div>
-      <button @click="openCreate" class="btn-primary mt-4 text-sm">Add Team Member</button>
+      <div class="font-semibold">{{ t('teamMembers.noTeamMembersYet') }}</div>
+      <div class="text-sm mt-1">{{ t('teamMembers.giveHelpersLoginHint') }}</div>
+      <button @click="openCreate" class="btn-primary mt-4 text-sm">{{ t('teamMembers.addTeamMemberButtonPlain') }}</button>
     </div>
 
     <!-- Table -->
@@ -174,10 +191,10 @@ async function saveStores() {
       <table class="w-full text-sm">
         <thead class="bg-sidebar-bg text-text-secondary text-xs">
           <tr>
-            <th class="text-left px-5 py-3">Name / Email</th>
-            <th class="text-left px-5 py-3">Assigned Stores</th>
-            <th class="text-left px-5 py-3">Status</th>
-            <th class="text-right px-5 py-3">Actions</th>
+            <th class="text-left px-5 py-3">{{ t('teamMembers.nameEmailHeader') }}</th>
+            <th class="text-left px-5 py-3">{{ t('teamMembers.assignedStoresHeader') }}</th>
+            <th class="text-left px-5 py-3">{{ t('teamMembers.statusHeader') }}</th>
+            <th class="text-right px-5 py-3">{{ t('teamMembers.actionsHeader') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -188,22 +205,24 @@ async function saveStores() {
               <div class="text-xs text-text-secondary">{{ tm.email }}</div>
             </td>
             <td class="px-5 py-3 text-xs text-text-secondary">
-              {{ tm.store_count }} store{{ tm.store_count === 1 ? '' : 's' }}
+              {{ tm.store_count === 1
+                ? t('teamMembers.storeCountSingular', { count: tm.store_count })
+                : t('teamMembers.storeCountPlural', { count: tm.store_count }) }}
             </td>
             <td class="px-5 py-3">
               <span class="badge text-xs"
                 :class="tm.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'">
-                {{ tm.is_active ? 'Active' : 'Inactive' }}
+                {{ tm.is_active ? t('teamMembers.active') : t('teamMembers.inactive') }}
               </span>
             </td>
             <td class="px-5 py-3">
               <div class="flex justify-end gap-1">
-                <button @click="openStores(tm)" class="btn-secondary text-xs py-1 px-2">Stores</button>
-                <button @click="openEdit(tm)"   class="btn-secondary text-xs py-1 px-2">Edit</button>
+                <button @click="openStores(tm)" class="btn-secondary text-xs py-1 px-2">{{ t('teamMembers.storesButton') }}</button>
+                <button @click="openEdit(tm)"   class="btn-secondary text-xs py-1 px-2">{{ t('common.edit') }}</button>
                 <button @click="toggleActive(tm)" :disabled="togglingId === tm.id"
                   class="btn-secondary text-xs py-1 px-2"
                   :class="tm.is_active ? 'text-red-600' : 'text-emerald-600'">
-                  {{ togglingId === tm.id ? '…' : (tm.is_active ? 'Deactivate' : 'Activate') }}
+                  {{ togglingId === tm.id ? '…' : (tm.is_active ? t('teamMembers.deactivateButton') : t('teamMembers.activateButton')) }}
                 </button>
               </div>
             </td>
@@ -219,7 +238,7 @@ async function saveStores() {
       class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-5">
         <h3 class="font-semibold text-lg">
-          {{ createModal ? 'New Team Member' : `Edit — ${editTarget?.email}` }}
+          {{ createModal ? t('teamMembers.newTeamMemberTitle') : t('teamMembers.editTeamMemberTitle', { email: editTarget?.email }) }}
         </h3>
 
         <div v-if="createError || editError"
@@ -229,19 +248,19 @@ async function saveStores() {
 
         <div class="space-y-3">
           <div>
-            <label class="text-xs text-text-secondary block mb-1">Email</label>
+            <label class="text-xs text-text-secondary block mb-1">{{ t('teamMembers.emailLabel') }}</label>
             <input v-model="(createModal ? createForm : editForm).email" type="email"
               autocomplete="off"
               class="w-full rounded-lg border border-card-border px-3 py-2 text-sm" />
           </div>
           <div>
-            <label class="text-xs text-text-secondary block mb-1">Full Name</label>
+            <label class="text-xs text-text-secondary block mb-1">{{ t('teamMembers.fullNameLabel') }}</label>
             <input v-model="(createModal ? createForm : editForm).full_name" type="text"
               class="w-full rounded-lg border border-card-border px-3 py-2 text-sm" />
           </div>
           <div>
             <label class="text-xs text-text-secondary block mb-1">
-              {{ createModal ? 'Password' : 'New Password (leave blank to keep current)' }}
+              {{ createModal ? t('teamMembers.passwordLabel') : t('teamMembers.newPasswordLabelEdit') }}
             </label>
             <input v-model="(createModal ? createForm : editForm).password" type="password"
               autocomplete="new-password"
@@ -249,24 +268,24 @@ async function saveStores() {
           </div>
 
           <div v-if="createModal">
-            <label class="text-xs text-text-secondary block mb-1">Assign Stores (optional, can change later)</label>
+            <label class="text-xs text-text-secondary block mb-1">{{ t('teamMembers.assignStoresLabel') }}</label>
             <div class="max-h-40 overflow-y-auto rounded-lg border border-card-border p-2 space-y-1">
               <label v-for="s in myStores" :key="s.id" class="flex items-center gap-2 text-sm px-1 py-1">
                 <input type="checkbox" :value="s.id" v-model="createForm.store_ids" />
                 {{ s.name }}
               </label>
-              <div v-if="!myStores.length" class="text-xs text-text-muted px-1 py-1">No stores assigned to your account yet.</div>
+              <div v-if="!myStores.length" class="text-xs text-text-muted px-1 py-1">{{ t('teamMembers.noStoresAssignedYet') }}</div>
             </div>
           </div>
         </div>
 
         <div class="flex justify-end gap-2">
-          <button @click="createModal = false; editModal = false" class="btn-secondary text-sm">Cancel</button>
+          <button @click="createModal = false; editModal = false" class="btn-secondary text-sm">{{ t('common.cancel') }}</button>
           <button v-if="createModal" @click="submitCreate" :disabled="createLoading" class="btn-primary text-sm">
-            {{ createLoading ? 'Creating…' : 'Create' }}
+            {{ createLoading ? t('teamMembers.creatingEllipsis') : t('teamMembers.createButton') }}
           </button>
           <button v-else @click="saveEdit" :disabled="editLoading" class="btn-primary text-sm">
-            {{ editLoading ? 'Saving…' : 'Save' }}
+            {{ editLoading ? t('common.saving') : t('common.save') }}
           </button>
         </div>
       </div>
@@ -277,7 +296,7 @@ async function saveStores() {
   <Teleport to="body">
     <div v-if="storesModal" class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-5">
-        <h3 class="font-semibold text-lg">Stores — {{ storesTarget?.email }}</h3>
+        <h3 class="font-semibold text-lg">{{ t('teamMembers.storesModalTitle', { email: storesTarget?.email }) }}</h3>
 
         <div v-if="storesError" class="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700">
           {{ storesError }}
@@ -288,13 +307,13 @@ async function saveStores() {
             <input type="checkbox" :checked="storesSelected.includes(s.id)" @change="toggleStore(s.id)" />
             {{ s.name }}
           </label>
-          <div v-if="!myStores.length" class="text-xs text-text-muted px-1 py-1">No stores assigned to your account yet.</div>
+          <div v-if="!myStores.length" class="text-xs text-text-muted px-1 py-1">{{ t('teamMembers.noStoresAssignedYet') }}</div>
         </div>
 
         <div class="flex justify-end gap-2">
-          <button @click="storesModal = false" class="btn-secondary text-sm">Cancel</button>
+          <button @click="storesModal = false" class="btn-secondary text-sm">{{ t('common.cancel') }}</button>
           <button @click="saveStores" :disabled="storesLoading" class="btn-primary text-sm">
-            {{ storesLoading ? 'Saving…' : 'Save' }}
+            {{ storesLoading ? t('common.saving') : t('common.save') }}
           </button>
         </div>
       </div>

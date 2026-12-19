@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 const props = defineProps({
   invoice: { type: Object, default: null },
@@ -8,7 +9,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'mark-paid', 'revert', 'view-balance-history'])
 
-const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December']
+const { t, tm } = useI18n()
 
 const showNoteInput = ref(false)
 const note = ref('')
@@ -22,7 +23,8 @@ watch(() => props.invoice, () => {
 
 const periodLabel = computed(() => {
   if (!props.invoice) return ''
-  return `${MONTHS[props.invoice.period_month - 1]} ${props.invoice.period_year}`
+  const months = tm('invoiceDetailModal.months')
+  return t('invoiceDetailModal.periodLabel', { month: months[props.invoice.period_month - 1], year: props.invoice.period_year })
 })
 
 function statusBadgeClass(status) {
@@ -54,67 +56,67 @@ function confirmMarkPaid() {
 
         <div class="px-6 py-4 space-y-1 text-sm">
           <div class="flex justify-between py-1.5">
-            <span class="text-text-secondary">Orders</span>
+            <span class="text-text-secondary">{{ t('invoiceDetailModal.orders') }}</span>
             <span class="font-medium">{{ invoice.order_count }}</span>
           </div>
           <div class="flex justify-between py-1.5 border-t border-card-border">
-            <span class="text-text-secondary">Items processed</span>
+            <span class="text-text-secondary">{{ t('invoiceDetailModal.itemsProcessed') }}</span>
             <span class="font-medium">{{ invoice.item_count }} — ${{ Number(invoice.item_charged).toFixed(2) }}</span>
           </div>
           <div class="flex justify-between py-1.5 border-t border-card-border">
-            <span class="text-text-secondary">Labels purchased</span>
+            <span class="text-text-secondary">{{ t('invoiceDetailModal.labelsPurchased') }}</span>
             <span class="font-medium">{{ invoice.label_count }} — ${{ Number(invoice.shipping_charged).toFixed(2) }}</span>
           </div>
           <div class="flex justify-between py-1.5 border-t border-card-border">
-            <span class="text-text-secondary">Extra print areas</span>
+            <span class="text-text-secondary">{{ t('invoiceDetailModal.extraPrintAreas') }}</span>
             <span class="font-medium">{{ invoice.extra_print_count }} — ${{ Number(invoice.extra_print_charged).toFixed(2) }}</span>
           </div>
           <div class="flex justify-between py-1.5 border-t border-card-border">
-            <span class="text-text-secondary">Gross charged</span>
+            <span class="text-text-secondary">{{ t('invoiceDetailModal.grossCharged') }}</span>
             <span class="font-medium">${{ Number(invoice.gross_charged).toFixed(2) }}</span>
           </div>
           <div class="flex justify-between py-1.5 border-t border-card-border">
-            <span class="text-text-secondary">Credits / Refunds</span>
+            <span class="text-text-secondary">{{ t('invoiceDetailModal.creditsRefunds') }}</span>
             <span class="font-medium text-emerald-600">-${{ Number(invoice.credits_total).toFixed(2) }}</span>
           </div>
           <div class="flex justify-between py-2 border-t border-card-border bg-sidebar-bg/50 -mx-6 px-6">
-            <span class="font-semibold">Amount due</span>
+            <span class="font-semibold">{{ t('invoiceDetailModal.amountDue') }}</span>
             <span class="font-bold text-accent-dark">${{ Number(invoice.amount).toFixed(2) }}</span>
           </div>
           <div class="flex justify-between py-1.5 border-t border-card-border">
-            <span class="text-text-secondary">Due date</span>
+            <span class="text-text-secondary">{{ t('invoiceDetailModal.dueDate') }}</span>
             <span>{{ invoice.due_date }}</span>
           </div>
           <div v-if="invoice.paid_at" class="flex justify-between py-1.5 border-t border-card-border">
-            <span class="text-text-secondary">Paid at</span>
+            <span class="text-text-secondary">{{ t('invoiceDetailModal.paidAt') }}</span>
             <span>{{ invoice.paid_at.slice(0, 10) }}</span>
           </div>
           <div v-if="invoice.note" class="py-1.5 border-t border-card-border">
-            <span class="text-text-secondary block mb-1">Note</span>
+            <span class="text-text-secondary block mb-1">{{ t('invoiceDetailModal.note') }}</span>
             <span class="text-text-primary">{{ invoice.note }}</span>
           </div>
         </div>
 
         <div class="px-6 pb-4">
           <button @click="$emit('view-balance-history')" class="btn-secondary text-sm w-full">
-            View in Balance History →
+            {{ t('invoiceDetailModal.viewInBalanceHistory') }}
           </button>
         </div>
 
         <div v-if="canManage" class="px-6 pb-6 pt-2 border-t border-card-border space-y-3">
           <template v-if="invoice.status !== 'paid'">
             <template v-if="!showNoteInput">
-              <button @click="showNoteInput = true" class="btn-primary text-sm w-full">Mark Paid</button>
+              <button @click="showNoteInput = true" class="btn-primary text-sm w-full">{{ t('invoiceDetailModal.markPaid') }}</button>
             </template>
             <template v-else>
-              <label class="text-xs text-text-secondary block mb-1">Note (optional) — e.g. "Paid by bank transfer"</label>
+              <label class="text-xs text-text-secondary block mb-1">{{ t('invoiceDetailModal.notePlaceholderLabel') }}</label>
               <textarea v-model="note" rows="2"
                 class="w-full rounded-lg border border-card-border px-3 py-2 text-sm"
-                placeholder="How was this paid?"></textarea>
+                :placeholder="t('invoiceDetailModal.howWasThisPaidPlaceholder')"></textarea>
               <div class="flex gap-2 mt-2">
-                <button @click="showNoteInput = false" class="btn-secondary text-sm flex-1">Cancel</button>
+                <button @click="showNoteInput = false" class="btn-secondary text-sm flex-1">{{ t('common.cancel') }}</button>
                 <button @click="confirmMarkPaid" :disabled="acting" class="btn-primary text-sm flex-1">
-                  {{ acting ? '…' : 'Confirm Paid' }}
+                  {{ acting ? '…' : t('invoiceDetailModal.confirmPaid') }}
                 </button>
               </div>
             </template>
@@ -123,17 +125,17 @@ function confirmMarkPaid() {
           <template v-else>
             <template v-if="!confirmRevert">
               <button @click="confirmRevert = true" class="text-xs text-red-600 hover:underline w-full text-center">
-                Revert to unpaid
+                {{ t('invoiceDetailModal.revertToUnpaid') }}
               </button>
             </template>
             <template v-else>
               <div class="text-xs text-text-secondary text-center">
-                This reverses the balance credit this payment applied. Are you sure?
+                {{ t('invoiceDetailModal.revertConfirmText') }}
               </div>
               <div class="flex gap-2 mt-2">
-                <button @click="confirmRevert = false" class="btn-secondary text-sm flex-1">Cancel</button>
+                <button @click="confirmRevert = false" class="btn-secondary text-sm flex-1">{{ t('common.cancel') }}</button>
                 <button @click="$emit('revert')" :disabled="acting" class="btn-primary text-sm flex-1 !bg-red-600 hover:!bg-red-700">
-                  {{ acting ? '…' : 'Yes, revert' }}
+                  {{ acting ? '…' : t('invoiceDetailModal.yesRevert') }}
                 </button>
               </div>
             </template>

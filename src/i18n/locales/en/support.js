@@ -1,0 +1,55 @@
+export default {
+  title: 'Support',
+  newTicketButton: 'New Ticket',
+  tabOpen: 'Open',
+  tabResolved: 'Resolved',
+  searchPlaceholder: 'Search by subject...',
+  noOpenTickets: 'No open tickets.',
+  noResolvedTickets: 'No resolved tickets yet.',
+  loadFailed: 'Failed to load tickets.',
+  messagesCount: '{count} messages',
+  prev: 'Prev',
+  next: 'Next',
+  pageOf: 'Page {page} of {total}',
+
+  card: {
+    elapsedMinutes: '{mins}m ago',
+    elapsedHours: '{hours}h {mins}m ago',
+    elapsedDays: '{days}d {hours}h ago',
+  },
+
+  create: {
+    title: 'New Support Ticket',
+    subjectLabel: 'Subject',
+    subjectPlaceholder: 'Briefly describe the issue',
+    messageLabel: 'Message',
+    messagePlaceholder: 'Describe the issue in detail...',
+    attachmentsLabel: 'Attachments (optional)',
+    dropzoneText: 'Drag & drop files here, click to choose, or paste a screenshot (Ctrl+V)',
+    submitButton: 'Submit Ticket',
+    submitting: 'Submitting...',
+    createFailed: 'Failed to create ticket.',
+  },
+
+  detail: {
+    orderLabel: 'Order {orderNumber}',
+    resolveButton: 'Mark Resolved',
+    reopenButton: 'Reopen',
+    deleteButton: 'Delete',
+    deleteConfirmTitle: 'Delete this ticket?',
+    deleteConfirmMessage: "This permanently deletes the ticket and its whole conversation — there's no undo.",
+    deleted: 'Ticket deleted.',
+    deleteFailed: 'Failed to delete ticket.',
+    replyPlaceholder: 'Write a reply...',
+    sendButton: 'Send',
+    sending: 'Sending...',
+    replyFailed: 'Failed to send reply.',
+    resolveFailed: 'Failed to update ticket status.',
+    pdfLabel: 'PDF',
+  },
+
+  status: {
+    open: 'Open',
+    resolved: 'Resolved',
+  },
+}

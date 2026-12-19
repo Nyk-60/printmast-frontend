@@ -1,5 +1,8 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 // Excel-style column filter: a funnel icon on a <th> that opens a checklist
 // popover (search box + Select All/Clear + Apply/Cancel). `options` is an
@@ -72,22 +75,22 @@ const active = computed(() => props.modelValue.length > 0)
 
     <div v-if="open"
       class="absolute left-0 top-5 z-50 w-56 bg-white rounded-lg shadow-xl border border-card-border p-2 text-left normal-case font-normal">
-      <input v-model="search" type="text" placeholder="Search…"
+      <input v-model="search" type="text" :placeholder="t('columnFilterDropdown.searchPlaceholder')"
         class="w-full rounded border border-card-border px-2 py-1 text-xs mb-2" />
       <div class="flex gap-2 mb-2 text-[11px]">
-        <button type="button" @click="selectAll" class="text-accent hover:underline">Select All</button>
-        <button type="button" @click="clearAll" class="text-text-secondary hover:underline">Clear</button>
+        <button type="button" @click="selectAll" class="text-accent hover:underline">{{ t('columnFilterDropdown.selectAll') }}</button>
+        <button type="button" @click="clearAll" class="text-text-secondary hover:underline">{{ t('columnFilterDropdown.clear') }}</button>
       </div>
       <div class="max-h-48 overflow-y-auto space-y-1">
         <label v-for="o in filteredOptions" :key="o.key" class="flex items-center gap-2 text-xs py-0.5 cursor-pointer">
           <input type="checkbox" class="accent-accent" :checked="isChecked(o.key)" @change="toggleKey(o.key)" />
           <span class="truncate">{{ o.label }}</span>
         </label>
-        <div v-if="!filteredOptions.length" class="text-xs text-text-muted py-2 text-center">No values</div>
+        <div v-if="!filteredOptions.length" class="text-xs text-text-muted py-2 text-center">{{ t('columnFilterDropdown.noValues') }}</div>
       </div>
       <div class="flex gap-2 mt-2 pt-2 border-t border-card-border">
-        <button type="button" @click="apply" class="btn-primary text-xs py-1 px-2 flex-1">Apply</button>
-        <button type="button" @click="cancel" class="btn-secondary text-xs py-1 px-2">Cancel</button>
+        <button type="button" @click="apply" class="btn-primary text-xs py-1 px-2 flex-1">{{ t('columnFilterDropdown.apply') }}</button>
+        <button type="button" @click="cancel" class="btn-secondary text-xs py-1 px-2">{{ t('common.cancel') }}</button>
       </div>
     </div>
   </span>

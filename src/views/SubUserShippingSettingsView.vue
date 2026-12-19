@@ -1,33 +1,42 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { shippingApi, authApi, ordersApi } from '@/api/endpoints'
 import { carrierMeta } from '@/utils/carriers'
 import { showToast } from '@/composables/useToast'
 import { confirmDialog } from '@/composables/useConfirm'
+import { useAuthStore } from '@/stores/auth'
+
+const { t } = useI18n()
+
+// Shipping Settings are sub-user-owned — a Team Member may view this page
+// but never change it; only the real sub-user account can.
+const auth = useAuthStore()
+const readOnly = auth.isTeamMember
 
 // After any rule change, offer to re-run carrier/rate selection for orders
 // still pending (New/Matching/Ready) — an order already sent to print is
 // never touched regardless, this only ever reaches ones that still can be.
 async function offerReapply() {
   if (!(await confirmDialog({
-    title: 'Apply to pending orders?',
-    message: 'Re-check shipping for your orders that haven\'t been sent to print yet, using this updated setting? Orders already sent to print are never affected.',
-    confirmText: 'Yes, Re-check Pending Orders',
-    cancelText: 'Not Now',
+    title: t('subUserShippingSettings.confirmReapplyTitle'),
+    message: t('subUserShippingSettings.confirmReapplyMessage'),
+    confirmText: t('subUserShippingSettings.confirmReapplyConfirmText'),
+    cancelText: t('subUserShippingSettings.confirmReapplyCancelText'),
   }))) return
   try {
     const { data } = await ordersApi.reapplyShippingSettings()
-    showToast(`Re-checking ${data.count} pending order(s)…`)
+    showToast(t('subUserShippingSettings.reCheckingPendingOrders', { count: data.count }))
   } catch {
-    showToast('Failed to start re-check.', { type: 'error' })
+    showToast(t('subUserShippingSettings.failedToStartRecheck'), { type: 'error' })
   }
 }
 
-const CATEGORIES = [
-  { key: 'standard', label: 'Standard Shipping', hint: 'Used when the marketplace requests standard/ground shipping.' },
-  { key: 'priority', label: 'Priority', hint: 'Used when the marketplace requests priority/expedited shipping.' },
-  { key: 'express',  label: 'Express', hint: 'Used when the marketplace requests express/overnight shipping.' },
-]
+const CATEGORIES = computed(() => [
+  { key: 'standard', label: t('subUserShippingSettings.standardShipping'), hint: t('subUserShippingSettings.standardHint') },
+  { key: 'priority', label: t('subUserShippingSettings.priority'), hint: t('subUserShippingSettings.priorityHint') },
+  { key: 'express',  label: t('subUserShippingSettings.express'), hint: t('subUserShippingSettings.expressHint') },
+])
 
 const options  = ref([])   // print center's active service options
 const defaults = ref([])   // current default per category
@@ -79,7 +88,7 @@ async function loadAll() {
     defaults.value      = defRes.data.results ?? defRes.data
     valueOverrides.value = ovrRes.data.results ?? ovrRes.data
   } catch {
-    error.value = 'Failed to load shipping settings.'
+    error.value = t('subUserShippingSettings.failedToLoadSettings')
   } finally {
     loading.value = false
   }
@@ -104,7 +113,7 @@ function ruleForm(category) {
 
 function targetLabel(rule) {
   if (rule.service_option_detail) return rule.service_option_detail.service_name || rule.service_option_detail.service_code
-  return `Always ${carrierMeta(rule.carrier_code)?.name || rule.carrier_code}`
+  return t('subUserShippingSettings.alwaysCarrier', { name: carrierMeta(rule.carrier_code)?.name || rule.carrier_code })
 }
 
 async function addValueOverride(category) {
@@ -120,13 +129,13 @@ async function addValueOverride(category) {
     const { data } = await shippingApi.createValueOverride(payload)
     valueOverrides.value.push(data)
     newRuleForms[category] = { min_order_value: '', target: '' }
-    showToast('Rule added.')
+    showToast(t('subUserShippingSettings.ruleAdded'))
     await offerReapply()
   } catch (e) {
     error.value = e?.response?.data?.min_order_value?.[0]
       ?? e?.response?.data?.detail
       ?? JSON.stringify(e?.response?.data ?? '')
-      ?? 'Failed to add rule.'
+      ?? t('subUserShippingSettings.failedToAddRule')
   } finally {
     savingRule.value = null
   }
@@ -139,7 +148,7 @@ async function toggleValueOverrideActive(rule) {
     if (idx !== -1) valueOverrides.value[idx] = data
     await offerReapply()
   } catch {
-    error.value = 'Failed to update rule.'
+    error.value = t('subUserShippingSettings.failedToUpdateRule')
   }
 }
 
@@ -147,10 +156,10 @@ async function removeValueOverride(rule) {
   try {
     await shippingApi.deleteValueOverride(rule.id)
     valueOverrides.value = valueOverrides.value.filter(o => o.id !== rule.id)
-    showToast('Rule removed.')
+    showToast(t('subUserShippingSettings.ruleRemoved'))
     await offerReapply()
   } catch {
-    error.value = 'Failed to remove rule.'
+    error.value = t('subUserShippingSettings.failedToRemoveRule')
   }
 }
 
@@ -202,10 +211,10 @@ async function saveDefault(category, payload) {
     const idx = defaults.value.findIndex(d => d.category === category)
     if (idx !== -1) defaults.value[idx] = data
     else defaults.value.push(data)
-    showToast('Default updated.')
+    showToast(t('subUserShippingSettings.defaultUpdated'))
     await offerReapply()
   } catch {
-    error.value = 'Failed to save default.'
+    error.value = t('subUserShippingSettings.failedToSaveDefault')
   } finally {
     savingCategory.value = null
   }
@@ -214,8 +223,6 @@ async function saveDefault(category, payload) {
 
 <template>
   <div class="space-y-6">
-    <h1 class="text-2xl font-bold">Shipping Settings</h1>
-
     <div v-if="error" class="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{{ error }}</div>
 
     <div v-if="loading" class="space-y-3">
@@ -225,29 +232,26 @@ async function saveDefault(category, payload) {
     <template v-else>
       <div v-if="!options.length" class="card p-8 text-center text-text-secondary">
         <div class="text-4xl mb-3">📦</div>
-        <div class="font-semibold">No shipping options available yet</div>
-        <div class="text-sm mt-1">Your print center hasn't configured any shipping options. Contact them to set this up.</div>
+        <div class="font-semibold">{{ t('subUserShippingSettings.noShippingOptions') }}</div>
+        <div class="text-sm mt-1">{{ t('subUserShippingSettings.contactPrintCenterHint') }}</div>
       </div>
 
       <div v-if="canUseMediaMail" class="card p-5">
         <label class="flex items-center justify-between gap-3 cursor-pointer select-none">
           <span>
-            <span class="font-semibold">Use USPS Media Mail for eligible shipments</span>
+            <span class="font-semibold">{{ t('subUserShippingSettings.useMediaMailLabel') }}</span>
             <span class="block text-xs text-text-muted mt-0.5">
-              Your print center has enabled Media Mail for your account. When on, eligible orders
-              (every item tagged "Media Mail Eligible" in Catalog, Standard-category only, at or under
-              the weight limit below) auto-ship via USPS Media Mail instead of your normal Standard
-              selection. Turn this off to always use your normal category/rate selection instead.
+              {{ t('subUserShippingSettings.mediaMailDescription') }}
             </span>
             <span class="block text-xs text-text-muted mt-1.5 space-y-0.5">
-              <span class="block">• Only ever replaces Standard shipping — never Priority or Express.</span>
-              <span class="block">• Every item in the order must be Media Mail eligible, or it's skipped.</span>
-              <span v-if="mediaMailMaxWeightOz" class="block">• Order weight must be {{ mediaMailMaxWeightOz }} oz or under.</span>
-              <span class="block">• Media Mail has content restrictions and no official speed guarantee — by turning this on, you accept responsibility for any USPS adjustment or delivery issue on a Media Mail shipment.</span>
+              <span class="block">{{ t('subUserShippingSettings.bulletReplacesStandardOnly') }}</span>
+              <span class="block">{{ t('subUserShippingSettings.bulletAllItemsEligible') }}</span>
+              <span v-if="mediaMailMaxWeightOz" class="block">{{ t('subUserShippingSettings.bulletWeightLimit', { weight: mediaMailMaxWeightOz }) }}</span>
+              <span class="block">{{ t('subUserShippingSettings.bulletMediaMailDisclaimer') }}</span>
             </span>
           </span>
           <input type="checkbox" :checked="autoMediaMail" @change="toggleAutoMediaMail"
-            :disabled="autoMediaMailSaving" class="accent-accent w-5 h-5 shrink-0" />
+            :disabled="autoMediaMailSaving || readOnly" class="accent-accent w-5 h-5 shrink-0" />
         </label>
       </div>
 
@@ -259,7 +263,7 @@ async function saveDefault(category, payload) {
           </div>
 
           <div v-if="!optionsForCategory(cat.key).length" class="text-sm text-text-muted">
-            Your print center hasn't configured any options for this category.
+            {{ t('subUserShippingSettings.noOptionsForCategory') }}
           </div>
 
           <div v-else class="space-y-2">
@@ -270,11 +274,11 @@ async function saveDefault(category, payload) {
                   :name="`default-${cat.key}`"
                   :checked="!defaultFor(cat.key)?.service_option && !defaultFor(cat.key)?.carrier_code"
                   @change="setDefault(cat.key, null)"
-                  :disabled="savingCategory === cat.key"
+                  :disabled="savingCategory === cat.key || readOnly"
                   class="accent-accent shrink-0" />
                 <div class="text-sm min-w-0">
-                  <div class="font-medium">Cheapest available</div>
-                  <div class="text-xs text-text-muted">Lowest cost among all choices below.</div>
+                  <div class="font-medium">{{ t('subUserShippingSettings.cheapestAvailable') }}</div>
+                  <div class="text-xs text-text-muted">{{ t('subUserShippingSettings.cheapestAvailableHint') }}</div>
                 </div>
               </label>
               <label v-for="c in carriersForCategory(cat.key)" :key="'carrier-' + c.code"
@@ -283,12 +287,12 @@ async function saveDefault(category, payload) {
                   :name="`default-${cat.key}`"
                   :checked="defaultFor(cat.key)?.carrier_code === c.code"
                   @change="setDefaultCarrier(cat.key, c.code)"
-                  :disabled="savingCategory === cat.key"
+                  :disabled="savingCategory === cat.key || readOnly"
                   class="accent-accent shrink-0" />
                 <img v-if="c.logo" :src="c.logo" :alt="c.name" class="w-6 h-6 object-contain shrink-0" />
                 <div class="text-sm min-w-0">
-                  <div class="font-medium">Always {{ c.name }}</div>
-                  <div class="text-xs text-text-muted">Lowest cost {{ c.name }} option below.</div>
+                  <div class="font-medium">{{ t('subUserShippingSettings.alwaysCarrier', { name: c.name }) }}</div>
+                  <div class="text-xs text-text-muted">{{ t('subUserShippingSettings.lowestCostCarrierHint', { name: c.name }) }}</div>
                 </div>
               </label>
             </div>
@@ -300,7 +304,7 @@ async function saveDefault(category, payload) {
                 :name="`default-${cat.key}`"
                 :checked="defaultFor(cat.key)?.service_option === opt.id"
                 @change="setDefault(cat.key, opt.id)"
-                :disabled="savingCategory === cat.key"
+                :disabled="savingCategory === cat.key || readOnly"
                 class="accent-accent" />
               <img v-if="carrierMeta(opt.carrier_code)" :src="carrierMeta(opt.carrier_code).logo" :alt="carrierMeta(opt.carrier_code).name"
                 class="w-6 h-6 object-contain shrink-0" />
@@ -313,42 +317,40 @@ async function saveDefault(category, payload) {
 
           <!-- High-value override — "orders worth $X+ always ship via Y" ─── -->
           <div v-if="optionsForCategory(cat.key).length" class="mt-3 pt-3 border-t border-card-border">
-            <div class="text-xs font-semibold text-text-secondary uppercase tracking-wide mb-1.5">High-Value Rule</div>
+            <div class="text-xs font-semibold text-text-secondary uppercase tracking-wide mb-1.5">{{ t('subUserShippingSettings.highValueRuleHeader') }}</div>
             <p class="text-xs text-text-muted mb-2">
-              Force a specific carrier for {{ cat.label.toLowerCase() }} orders worth at least a set amount
-              (based on what the buyer paid for products + shipping, excluding tax) — e.g. skip a carrier
-              that offers less protection on expensive packages once there's real money on the line.
+              {{ t('subUserShippingSettings.highValueRuleDescription', { category: cat.label.toLowerCase() }) }}
             </p>
 
             <div v-if="overridesForCategory(cat.key).length" class="space-y-1.5 mb-2">
               <div v-for="rule in overridesForCategory(cat.key)" :key="rule.id"
                 class="flex items-center justify-between gap-2 p-2 rounded-lg border border-card-border text-sm">
                 <span>
-                  Orders ≥ <strong>${{ Number(rule.min_order_value).toFixed(2) }}</strong> → <strong>{{ targetLabel(rule) }}</strong>
+                  {{ t('subUserShippingSettings.ordersAtLeastPrefix') }} <strong>${{ Number(rule.min_order_value).toFixed(2) }}</strong> → <strong>{{ targetLabel(rule) }}</strong>
                 </span>
                 <span class="flex items-center gap-2 shrink-0">
-                  <button type="button" @click="toggleValueOverrideActive(rule)"
-                    class="text-xs px-2 py-0.5 rounded-full"
+                  <button type="button" @click="toggleValueOverrideActive(rule)" :disabled="readOnly"
+                    class="text-xs px-2 py-0.5 rounded-full disabled:opacity-60 disabled:cursor-not-allowed"
                     :class="rule.is_active ? 'bg-emerald-50 text-emerald-600' : 'bg-gray-100 text-text-muted'">
-                    {{ rule.is_active ? 'Active' : 'Inactive' }}
+                    {{ rule.is_active ? t('subUserShippingSettings.ruleActive') : t('subUserShippingSettings.ruleInactive') }}
                   </button>
-                  <button type="button" @click="removeValueOverride(rule)" class="text-xs text-red-500 hover:underline">Remove</button>
+                  <button v-if="!readOnly" type="button" @click="removeValueOverride(rule)" class="text-xs text-red-500 hover:underline">{{ t('common.remove') }}</button>
                 </span>
               </div>
             </div>
 
-            <div class="flex flex-wrap items-end gap-2">
+            <div v-if="!readOnly" class="flex flex-wrap items-end gap-2">
               <div>
-                <label class="text-[10px] text-text-muted block mb-0.5">Order value ≥ ($)</label>
-                <input v-model="ruleForm(cat.key).min_order_value" type="number" step="0.01" min="0" placeholder="e.g. 100"
+                <label class="text-[10px] text-text-muted block mb-0.5">{{ t('subUserShippingSettings.orderValueAtLeastLabel') }}</label>
+                <input v-model="ruleForm(cat.key).min_order_value" type="number" step="0.01" min="0" :placeholder="t('subUserShippingSettings.egAmountPlaceholder')"
                   class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-28" />
               </div>
               <div>
-                <label class="text-[10px] text-text-muted block mb-0.5">Then always ship via</label>
+                <label class="text-[10px] text-text-muted block mb-0.5">{{ t('subUserShippingSettings.thenAlwaysShipViaLabel') }}</label>
                 <select v-model="ruleForm(cat.key).target" class="rounded-lg border border-card-border px-2 py-1.5 text-xs w-48">
-                  <option value="" disabled>Choose…</option>
+                  <option value="" disabled>{{ t('subUserShippingSettings.chooseEllipsis') }}</option>
                   <option v-for="c in carriersForCategory(cat.key)" :key="'t-carrier-' + c.code" :value="'carrier:' + c.code">
-                    Always {{ c.name }}
+                    {{ t('subUserShippingSettings.alwaysCarrier', { name: c.name }) }}
                   </option>
                   <option v-for="opt in optionsForCategory(cat.key)" :key="'t-service-' + opt.id" :value="'service:' + opt.id">
                     {{ opt.service_name || opt.service_code }}
@@ -358,7 +360,7 @@ async function saveDefault(category, payload) {
               <button type="button" @click="addValueOverride(cat.key)"
                 :disabled="savingRule === cat.key || !ruleForm(cat.key).min_order_value || !ruleForm(cat.key).target"
                 class="btn-secondary text-xs py-1.5 px-3 disabled:opacity-50">
-                {{ savingRule === cat.key ? '…' : '+ Add Rule' }}
+                {{ savingRule === cat.key ? '…' : t('subUserShippingSettings.addRuleButton') }}
               </button>
             </div>
           </div>
@@ -366,9 +368,7 @@ async function saveDefault(category, payload) {
       </div>
 
       <div class="text-xs text-text-muted">
-        When an order is matched, the platform automatically applies your default for the requested
-        service category. You can always click "Change" on an order to compare rates and pick a
-        different option from the ones your print center offers.
+        {{ t('subUserShippingSettings.footerHint') }}
       </div>
     </template>
   </div>

@@ -1,11 +1,13 @@
 <script setup>
 import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { financeApi } from '@/api/endpoints'
 import { usePeriodFilter } from './usePeriodFilter'
 import PeriodFilterControl from './PeriodFilterControl.vue'
 import ColumnFilterDropdown from './ColumnFilterDropdown.vue'
 
+const { t } = useI18n()
 const route = useRoute()
 const filter = usePeriodFilter()
 const orderNoSearch = ref('')
@@ -68,7 +70,7 @@ async function loadSummary() {
     const { data } = await financeApi.mySummary({ from: filter.from.value, to: filter.to.value })
     summary.value = data
   } catch {
-    error.value = 'Failed to load balance summary.'
+    error.value = t('balanceHistory.failedToLoadSummary')
   }
 }
 
@@ -78,9 +80,9 @@ async function loadSummary() {
 const periodLabel = computed(() => {
   if (filter.mode.value === 'month') {
     const m = filter.months.find((mo) => mo.value === filter.month.value)
-    return m ? `${m.label} ${filter.year.value}` : 'Period'
+    return m ? `${m.label} ${filter.year.value}` : t('balanceHistory.period')
   }
-  return 'Period'
+  return t('balanceHistory.period')
 })
 
 async function loadTransactions() {
@@ -96,7 +98,7 @@ async function loadTransactions() {
     pagination.page = data.page
     pagination.page_size = data.page_size
   } catch {
-    error.value = 'Failed to load transactions.'
+    error.value = t('balanceHistory.failedToLoadTransactions')
   } finally {
     txLoading.value = false
   }
@@ -154,7 +156,7 @@ async function download(fmt) {
     a.click()
     URL.revokeObjectURL(url)
   } catch {
-    error.value = 'Download failed. Please try again.'
+    error.value = t('balanceHistory.downloadFailed')
   }
 }
 
@@ -204,39 +206,39 @@ onMounted(async () => {
     </div>
     <div v-else-if="summary" class="grid grid-cols-2 md:grid-cols-4 gap-4">
       <div class="card p-5 md:col-span-1">
-        <div class="text-xs text-text-secondary">Current Balance</div>
+        <div class="text-xs text-text-secondary">{{ t('balanceHistory.currentBalance') }}</div>
         <div class="text-3xl font-extrabold text-accent-dark mt-1">
           ${{ Number(summary.current_balance).toFixed(2) }}
         </div>
       </div>
       <div class="card p-5">
-        <div class="text-xs text-text-secondary">Total Credited</div>
+        <div class="text-xs text-text-secondary">{{ t('balanceHistory.totalCredited') }}</div>
         <div class="text-2xl font-bold text-emerald-600 mt-1">
           +${{ Number(summary.total_credited).toFixed(2) }}
         </div>
       </div>
       <div class="card p-5">
-        <div class="text-xs text-text-secondary">Total Debited</div>
+        <div class="text-xs text-text-secondary">{{ t('balanceHistory.totalDebited') }}</div>
         <div class="text-2xl font-bold text-red-600 mt-1">
           -${{ Number(summary.total_debited).toFixed(2) }}
         </div>
       </div>
       <div class="card p-5">
-        <div class="text-xs text-text-secondary">{{ periodLabel }} Spent</div>
+        <div class="text-xs text-text-secondary">{{ t('balanceHistory.periodSpent', { period: periodLabel }) }}</div>
         <div class="text-2xl font-bold text-red-500 mt-1">
           -${{ Number(summary.this_month_debited).toFixed(2) }}
         </div>
         <div class="text-xs text-text-muted mt-1">
-          +${{ Number(summary.this_month_credited).toFixed(2) }} added
+          +${{ Number(summary.this_month_credited).toFixed(2) }} {{ t('balanceHistory.added') }}
         </div>
       </div>
     </div>
 
     <PeriodFilterControl :filter="filter">
       <div>
-        <label class="text-xs text-text-secondary block mb-1">Order No</label>
+        <label class="text-xs text-text-secondary block mb-1">{{ t('balanceHistory.orderNoLabel') }}</label>
         <div class="relative">
-          <input v-model="orderNoSearch" type="text" placeholder="Search order no…"
+          <input v-model="orderNoSearch" type="text" :placeholder="t('balanceHistory.searchOrderNoPlaceholder')"
             class="rounded-lg border border-card-border pl-3 pr-7 py-2 text-sm w-36" />
           <button v-if="orderNoSearch" type="button" @click="orderNoSearch = ''"
             class="absolute right-1.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-secondary w-4 h-4 flex items-center justify-center">
@@ -244,52 +246,52 @@ onMounted(async () => {
           </button>
         </div>
       </div>
-      <button @click="download('csv')"  class="btn-secondary text-sm">↓ CSV</button>
-      <button @click="download('xlsx')" class="btn-secondary text-sm">↓ Excel</button>
+      <button @click="download('csv')"  class="btn-secondary text-sm">{{ t('balanceHistory.downloadCsv') }}</button>
+      <button @click="download('xlsx')" class="btn-secondary text-sm">{{ t('balanceHistory.downloadExcel') }}</button>
     </PeriodFilterControl>
 
     <div class="card overflow-hidden">
       <div class="flex items-center justify-between px-5 py-3 border-b border-card-border">
-        <h3 class="font-semibold">Transactions</h3>
-        <span class="text-xs text-text-secondary">{{ pagination.count }} total</span>
+        <h3 class="font-semibold">{{ t('balanceHistory.transactionsTitle') }}</h3>
+        <span class="text-xs text-text-secondary">{{ t('balanceHistory.totalCount', { count: pagination.count }) }}</span>
       </div>
 
-      <div v-if="txLoading" class="px-5 py-10 text-center text-text-secondary text-sm">Loading…</div>
+      <div v-if="txLoading" class="px-5 py-10 text-center text-text-secondary text-sm">{{ t('common.loading') }}</div>
       <div v-else-if="!transactions.length" class="px-5 py-10 text-center text-text-secondary text-sm">
-        No transactions found.
+        {{ t('balanceHistory.noTransactionsFound') }}
       </div>
 
       <div v-else class="overflow-x-auto">
         <table class="w-full text-xs">
           <thead class="bg-sidebar-bg text-text-secondary">
             <tr>
-              <th class="text-left px-3 py-2 whitespace-nowrap">Transaction ID</th>
-              <th class="text-left px-3 py-2 whitespace-nowrap">User</th>
+              <th class="text-left px-3 py-2 whitespace-nowrap">{{ t('balanceHistory.table.transactionId') }}</th>
+              <th class="text-left px-3 py-2 whitespace-nowrap">{{ t('balanceHistory.table.user') }}</th>
               <th class="text-left px-3 py-2 whitespace-nowrap">
-                PC Local Time
+                {{ t('balanceHistory.table.pcLocalTime') }}
                 <ColumnFilterDropdown :options="pcDateOptions" v-model="selectedPcDates" />
               </th>
               <th class="text-left px-3 py-2 whitespace-nowrap">
-                User Local Time
+                {{ t('balanceHistory.table.userLocalTime') }}
                 <ColumnFilterDropdown :options="userDateOptions" v-model="selectedUserDates" />
               </th>
               <th class="text-left px-3 py-2 whitespace-nowrap">
-                Shop
+                {{ t('balanceHistory.table.shop') }}
                 <ColumnFilterDropdown :options="shopOptions" v-model="selectedShops" />
               </th>
-              <th class="text-left px-3 py-2 whitespace-nowrap">Order No</th>
+              <th class="text-left px-3 py-2 whitespace-nowrap">{{ t('balanceHistory.table.orderNo') }}</th>
               <th class="text-left px-3 py-2 whitespace-nowrap">
-                Type
+                {{ t('balanceHistory.table.type') }}
                 <ColumnFilterDropdown :options="typeOptions" v-model="selectedTypes" />
               </th>
               <th class="text-left px-3 py-2">
-                Item
+                {{ t('balanceHistory.table.item') }}
                 <ColumnFilterDropdown :options="itemOptions" v-model="selectedItems" />
               </th>
-              <th class="text-right px-3 py-2 whitespace-nowrap">Amount</th>
-              <th class="text-right px-3 py-2 whitespace-nowrap">Balance</th>
+              <th class="text-right px-3 py-2 whitespace-nowrap">{{ t('balanceHistory.table.amount') }}</th>
+              <th class="text-right px-3 py-2 whitespace-nowrap">{{ t('balanceHistory.table.balance') }}</th>
               <th class="text-left px-3 py-2">
-                Explanations
+                {{ t('balanceHistory.table.explanations') }}
                 <ColumnFilterDropdown :options="explanationOptions" v-model="selectedExplanations" />
               </th>
             </tr>
@@ -325,17 +327,17 @@ onMounted(async () => {
       <div v-if="Math.ceil(pagination.count / pagination.page_size) > 1"
         class="flex items-center justify-between px-5 py-3 border-t border-card-border text-sm">
         <span class="text-text-secondary">
-          Page {{ pagination.page }} of {{ Math.ceil(pagination.count / pagination.page_size) }}
+          {{ t('balanceHistory.pageOf', { page: pagination.page, total: Math.ceil(pagination.count / pagination.page_size) }) }}
         </span>
         <div class="flex gap-1">
           <button @click="goPage(pagination.page - 1)" :disabled="pagination.page === 1"
             class="px-3 py-1 rounded border border-card-border disabled:opacity-40 hover:bg-sidebar-bg transition text-xs">
-            ‹ Prev
+            {{ t('balanceHistory.prev') }}
           </button>
           <button @click="goPage(pagination.page + 1)"
             :disabled="pagination.page >= Math.ceil(pagination.count / pagination.page_size)"
             class="px-3 py-1 rounded border border-card-border disabled:opacity-40 hover:bg-sidebar-bg transition text-xs">
-            Next ›
+            {{ t('balanceHistory.next') }}
           </button>
         </div>
       </div>

@@ -1,12 +1,15 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { financeApi } from '@/api/endpoints'
 
-const TABS = [
-  { name: 'finance-balance-history', label: 'Balance History' },
-  { name: 'finance-invoices',        label: 'Invoices' },
-  { name: 'finance-item-reports',    label: 'Item Reports' },
-]
+const { t } = useI18n()
+
+const TABS = computed(() => [
+  { name: 'finance-balance-history', label: t('financeSettings.tabs.balanceHistory') },
+  { name: 'finance-invoices',        label: t('financeSettings.tabs.invoices') },
+  { name: 'finance-item-reports',    label: t('financeSettings.tabs.itemReports') },
+])
 
 const unpaidCount = ref(0)
 
@@ -22,8 +25,6 @@ onMounted(async () => {
 
 <template>
   <div class="space-y-6">
-    <h1 class="text-2xl font-bold">Finance</h1>
-
     <div class="flex border-b border-card-border">
       <RouterLink v-for="tab in TABS" :key="tab.name" :to="{ name: tab.name }"
         class="relative px-5 py-2.5 text-sm font-semibold border-b-2 transition border-transparent text-text-secondary hover:text-text-primary"

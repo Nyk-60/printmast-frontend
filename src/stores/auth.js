@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { authApi, superAdminApi } from '@/api/endpoints'
+import { setActiveLocale } from '@/i18n'
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
@@ -16,7 +17,11 @@ export const useAuthStore = defineStore('auth', {
     // store-restricted server-side) — isSubUser covers both on purpose.
     isSubUser:       (s) => s.user?.role === 'sub_user' || s.user?.role === 'team_member',
     isTeamMember:    (s) => s.user?.role === 'team_member',
-    isPrintCenter:   (s) => s.user?.role === 'print_center',
+    // A PC team member shares the owner's panel in full except the three
+    // Finance pages (Invoices, Item Reports — Balance History stays open),
+    // enforced server-side — isPrintCenter covers both on purpose.
+    isPrintCenter:   (s) => s.user?.role === 'print_center' || s.user?.role === 'pc_team_member',
+    isPcTeamMember:  (s) => s.user?.role === 'pc_team_member',
     isSuperAdmin:    (s) => s.user?.role === 'superadmin',
   },
 
@@ -28,6 +33,7 @@ export const useAuthStore = defineStore('auth', {
       if (data.refresh) localStorage.setItem('pm_refresh_token', data.refresh)
       if (data.user) {
         this.user = data.user
+        setActiveLocale(data.user.language)
       } else {
         await this.fetchMe()
       }
@@ -37,9 +43,18 @@ export const useAuthStore = defineStore('auth', {
       try {
         const { data } = await authApi.me()
         this.user = data
+        setActiveLocale(data.language)
       } catch {
         this.clearSession()
       }
+    },
+
+    // Persists to the account (database), not just this browser — survives
+    // logout/login and follows the user to any device.
+    async setLanguage(lang) {
+      const { data } = await authApi.updateProfile({ language: lang })
+      this.user = data
+      setActiveLocale(data.language)
     },
 
     async logout() {
