@@ -1674,10 +1674,10 @@ function splitTitle(title) {
                       <div class="space-y-1">
                         <template v-if="item.is_matched">
                           <div v-if="item.pc_variant_size" class="text-sm text-text-secondary">
-                            {{ item.pc_variant1_label || t('printCenterOrders.sizeLabel') }}: <strong class="text-text-primary">{{ item.pc_variant_size }}</strong>
+                            {{ item.pc_variant1_label || t('printCenterOrders.sizeLabel') }}: <strong class="text-text-primary">{{ item.pc_variant_2_size ? `${item.pc_variant_size} + ${item.pc_variant_2_size}` : item.pc_variant_size }}</strong>
                           </div>
                           <div v-if="item.pc_variant_color" class="text-sm text-text-secondary">
-                            {{ item.pc_variant2_label || t('printCenterOrders.colorLabel') }}: <strong class="text-text-primary">{{ item.pc_variant_color }}</strong>
+                            {{ item.pc_variant2_label || t('printCenterOrders.colorLabel') }}: <strong class="text-text-primary">{{ item.pc_variant_2_color ? `${item.pc_variant_color} + ${item.pc_variant_2_color}` : item.pc_variant_color }}</strong>
                           </div>
                         </template>
                         <template v-else>
@@ -1943,7 +1943,6 @@ function splitTitle(title) {
                       <rect x="9" y="9" width="12" height="12" rx="1.5" /><path d="M5 15H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1" />
                     </svg>
                   </button>
-                  <span v-if="a.status === 'voided'" class="text-[10px] text-red-500 shrink-0">{{ t('printCenterOrders.voidedLabel') }}</span>
                 </div>
               </div>
               <div v-else-if="(mainTab === 'completed' || mainTab === 'in_production') && order.tracking_number"

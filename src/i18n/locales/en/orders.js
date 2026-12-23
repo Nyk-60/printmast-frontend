@@ -166,6 +166,7 @@ export default {
     selectPrintAreaError: 'Please select a print area.',
     selectColorError: 'Please select a color.',
     selectAtLeastOneColorError: 'Please select at least one color.',
+    selectFileError: 'Please upload a design for this print area.',
     notPngFile: '"{name}" is not a PNG file. Only PNG files are accepted.',
     fileTooLarge: '"{name}" is too large ({size} MB). Maximum is 20 MB.',
     serverError: 'Server error {status}',
@@ -241,6 +242,7 @@ export default {
     noProductsFound: 'No products found',
     sizesAndColors: '{sizes} sizes · {colors} colors',
     selectProductPrompt: '← Select a product',
+    selectSizePrompt: '↑ Select a size',
     loadingVariants: 'Loading variants…',
     noVariants: 'No variants',
     darkGarmentTitle: 'Dark garment',
@@ -256,6 +258,7 @@ export default {
   variationSelect: {
     title: 'Which of these define this product?',
     message: "This store doesn't have a saved rule covering these fields yet. Check the ones that are a real size/color/style variation — leave the rest unchecked (order-specific text like a note or custom field).",
+    alreadyKnownTitle: 'Already recognized as a real variation for this store — included automatically.',
     notNow: 'Not Now',
   },
   addItemModal: {
@@ -346,6 +349,8 @@ export default {
   resizePopup: {
     title: 'Print Size — {area}',
     catalogSize: 'Catalog size: {size}"',
+    chooseSize: 'Choose size',
+    customSize: 'Custom size…',
     range: 'Range: {min}" – {max}"',
     alwaysApply: 'Always use this size for this design (future orders too)',
     couldNotLoad: 'Could not load print size.',

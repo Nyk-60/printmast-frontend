@@ -3,9 +3,12 @@ export default {
   deleteFailed: 'Silme başarısız.',
   updateFailed: 'Güncelleme başarısız.',
   downloadFailed: 'İndirme başarısız.',
+  loadMappingsFailed: 'Kayıtlı eşleştirmeler yüklenemedi. Tekrar deneyin.',
   stores: {
     heading: 'Mağazalar',
     empty: 'Henüz atanmış mağaza yok.',
+    searchPlaceholder: 'Mağaza ara…',
+    noMatches: 'Aramanızla eşleşen mağaza yok.',
   },
   backToStores: 'Mağazalara dön',
   savedMappings: {

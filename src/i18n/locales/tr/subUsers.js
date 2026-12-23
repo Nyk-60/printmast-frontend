@@ -40,6 +40,7 @@ export default {
   passwordLabelEdit: 'Şifre (mevcut şifreyi korumak için boş bırakın)',
   localTimeLabel: 'Yerel Saat',
   localTimeLabelEdit: 'Yerel Saat (gelecek ayın 1\'inde geçerli olur)',
+  localTimeHint: 'Sadece bilgi amaçlıdır — bu müşteriye kendi yerel saatini gösterir. Faturalama ve finans tarihleri her zaman print center\'ın kendi yerel saatine göre belirlenir, bu ayardan etkilenmez.',
   balanceSectionHeader: 'Bakiye',
   negativeBalanceLimitLabel: 'Negatif Bakiye Limiti ($)',
   unlimitedLabel: 'Sınırsız',

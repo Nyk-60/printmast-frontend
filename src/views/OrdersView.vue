@@ -636,6 +636,47 @@ function sortedProductColors(item) {
   return [...(item.pc_product_colors || [])].sort((a, b) => a.name.localeCompare(b.name))
 }
 
+// Dark/Light/Specific only mean anything for a product whose catalog
+// actually has distinct colors — a DTF transfer, ornament, etc. never does,
+// so the all/dark/light picker is hidden for these and every draft just
+// always prints against "All" (see _makeDraft).
+function hasProductColors(item) {
+  return (item.pc_product_colors || []).length > 0
+}
+
+// A matched item's "Size" axis is repurposed as "Print Layout" for products
+// like DTF transfers (see variant1_label — it displays first, which reads
+// naturally as "pick the layout, then its size") — the exact set of print
+// areas this specific variant needs (e.g. "Front + Back"), fixed by the
+// catalog match rather than left for the seller to pick (see _makeDraft/
+// _makeEmptyDraft). Guarded on the label itself so a real garment size
+// (e.g. "L") on an ordinary product is never misread as a layout.
+// Display helper for a combo match (e.g. "Front + Sleeve") — pc_variant_2_*
+// holds the second area's value only when the item was matched to two
+// separate single-area variants (see comboLayoutOptions); ordinary items
+// never have it, so this is just the plain value for them.
+function comboLabel(primary, secondary) {
+  return secondary ? `${primary} + ${secondary}` : primary
+}
+
+// For the second axis (e.g. Transfer Size) of a combo match, label each value
+// with the area it belongs to ("Front: 3 inch, Back: 3 inch") instead of just
+// concatenating the two values, since they're otherwise indistinguishable.
+function comboLabelByArea(size1, size2, area1, area2) {
+  if (!size2) return size1
+  return `${area1}: ${size1}, ${area2}: ${size2}`
+}
+
+function printLayoutAreas(item) {
+  if (item.pc_variant1_label !== 'Print Layout' || !item.pc_variant_size) return null
+  // A combo match (e.g. "Front + Sleeve") is two separate single-area catalog
+  // variants, not one combo-labeled one (see comboLayoutOptions) — pc_variant
+  // is the first area, pc_variant_2 the second, when present.
+  const areas = [item.pc_variant_size]
+  if (item.pc_variant_2_size) areas.push(item.pc_variant_2_size)
+  return areas
+}
+
 // Two independent picker popovers (print area / color) across all draft cards.
 // Rendered via Teleport, absolutely positioned in document coordinates (so they
 // scroll naturally with the page) — the draft card sits inside a horizontally
@@ -850,24 +891,77 @@ function _ensureBucket(itemId) {
   return itemDrafts.value[itemId]
 }
 
-// Only the very first design on an item, uploaded alone (not as part of a
-// multi-file drop), gets a default area/scope (Front + All Shirts) — every
-// other case (a later single upload, or any file in a batch of 2+, even the
-// very first) leaves both unselected so the seller picks deliberately rather
-// than risk missing a silently-wrong default (see item_has_matched_design).
-function _makeDraft(item, file, isBatch) {
+// Only the very first design on a NON-layout item, uploaded alone (not as
+// part of a multi-file drop), gets a default area/scope (Front + All Shirts)
+// — every other case (a later single upload, or any file in a batch of 2+,
+// even the very first) leaves both unselected so the seller picks
+// deliberately rather than risk missing a silently-wrong default (see
+// item_has_matched_design). A Print Layout match is the one exception: it
+// fixes exactly which areas exist (and how many files are needed) from the
+// match itself, so there's nothing ambiguous left to ask about — ever, even
+// across a batch drop — see addDesignFiles, which assigns each uploaded
+// file to its area in order and always passes areaOverride for these.
+function _makeDraft(item, file, isBatch, areaOverride) {
+  const layoutAreas = printLayoutAreas(item)
   const isFirstUpload = !(item.designs?.length) && !_getDrafts(item.id).length
-  const useDefault = isFirstUpload && !isBatch
-  const defaultArea = (item.available_print_areas?.find(a => a.is_default) || item.available_print_areas?.[0])?.name || 'Front'
+  const useDefault = !!layoutAreas || (isFirstUpload && !isBatch)
+  const defaultArea = areaOverride
+    || layoutAreas?.[0]
+    || (item.available_print_areas?.find(a => a.is_default) || item.available_print_areas?.[0])?.name
+    || 'Front'
   return {
     _id:             ++_draftSeq,
     file,
     preview:         URL.createObjectURL(file),
     print_area_name: useDefault ? defaultArea : null,
-    color_scope:     useDefault ? 'all' : null,
+    // A Print Layout fixes which areas exist at all — nothing left to pick,
+    // so the area trigger button is hidden for this draft (see the template).
+    _fixedArea:      useDefault && !!layoutAreas,
+    // A product with no catalog colors (DTF transfers, ornaments...) has no
+    // real all/dark/light choice to make — the picker is hidden for these
+    // (see the draft strip template), so this must never be left null or
+    // saveAllDrafts' validation would block on a control the user can't reach.
+    color_scope:     (useDefault || !hasProductColors(item)) ? 'all' : null,
     specific_colors: [],
     error:           '',
   }
+}
+
+// A Print Layout with more than one area (e.g. "Front + Back") needs every
+// area filled before Save makes sense — rather than making the seller open
+// the area picker once per area, the remaining areas show up right away as
+// empty, pre-labeled upload slots (see the draft strip template).
+function _makeEmptyDraft(item, areaName) {
+  return {
+    _id:             ++_draftSeq,
+    file:            null,
+    preview:         null,
+    print_area_name: areaName,
+    _fixedArea:      true,
+    color_scope:     hasProductColors(item) ? null : 'all',
+    specific_colors: [],
+    error:           '',
+  }
+}
+
+// A Print Layout match fixes exactly how many design slots an item needs —
+// unlike a regular shirt (any number of designs, added freely), so those
+// slots appear right away, as soon as the item is matched, rather than
+// waiting for the seller to drop a first file to discover there's a second
+// area (see addDesignFiles for the upload-time counterpart, and the "+ add
+// slot" template guard which this is why hides for these items).
+function ensureLayoutEmptySlots(item) {
+  const layoutAreas = printLayoutAreas(item)
+  if (!layoutAreas) return
+  const bucket = _ensureBucket(item.id)
+  const covered = new Set((item.designs || []).map(d => d.print_area_name))
+  const draftAreas = new Set(bucket.drafts.map(d => d.print_area_name))
+  for (const area of layoutAreas) {
+    if (!covered.has(area) && !draftAreas.has(area)) bucket.drafts.push(_makeEmptyDraft(item, area))
+  }
+}
+function ensureLayoutEmptySlotsForOrder(order) {
+  for (const item of order.items || []) ensureLayoutEmptySlots(item)
 }
 
 const MAX_DESIGN_BYTES = 20 * 1024 * 1024  // 20 MB
@@ -890,6 +984,33 @@ function addDesignFiles(item, files) {
   const valid = Array.from(files).filter(f => _checkDesignFile(f))
   if (!valid.length) return
   const bucket = _ensureBucket(item.id)
+  const layoutAreas = printLayoutAreas(item)
+
+  if (layoutAreas) {
+    // Print Layout match: which area each file belongs to is never
+    // ambiguous — fill any already-waiting empty slot first (area order),
+    // then create new ones as needed, whether this is a single upload or a
+    // whole batch dropped at once.
+    for (const f of valid) {
+      const emptySlot = bucket.drafts.find(d => d._fixedArea && !d.file)
+      if (emptySlot) {
+        emptySlot.file    = f
+        emptySlot.preview = URL.createObjectURL(f)
+      } else {
+        const filledAreas = new Set(bucket.drafts.filter(d => d.file).map(d => d.print_area_name))
+        const nextArea = layoutAreas.find(a => !filledAreas.has(a)) || layoutAreas[0]
+        bucket.drafts.push(_makeDraft(item, f, false, nextArea))
+      }
+    }
+    // Any area with no slot at all yet (e.g. the very first upload for a
+    // combo match) gets an empty one ready to go — no manual "+" needed.
+    const presentAreas = new Set(bucket.drafts.map(d => d.print_area_name))
+    for (const area of layoutAreas) {
+      if (!presentAreas.has(area)) bucket.drafts.push(_makeEmptyDraft(item, area))
+    }
+    return
+  }
+
   const isBatch = valid.length > 1
   for (const f of valid) bucket.drafts.push(_makeDraft(item, f, isBatch))
 }
@@ -902,7 +1023,7 @@ function replaceDraftFile(item, draftId, files) {
   const valid = Array.from(files).filter(f => _checkDesignFile(f))
   if (!valid.length) return
   const draft = bucket.drafts[idx]
-  URL.revokeObjectURL(draft.preview)
+  if (draft.preview) URL.revokeObjectURL(draft.preview)
   draft.file    = valid[0]
   draft.preview = URL.createObjectURL(valid[0])
   draft.error   = ''
@@ -1013,6 +1134,8 @@ async function _refreshOrdersAfterRetroactiveMatch(orderIds) {
             pc_variant2_label:    di.pc_variant2_label,
             pc_variant_weight_oz: di.pc_variant_weight_oz,
             pc_variant_is_dark:   di.pc_variant_is_dark,
+            pc_variant_2_size:    di.pc_variant_2_size,
+            pc_variant_2_color:   di.pc_variant_2_color,
             display_image_url:    di.display_image_url,
             personalization:      di.personalization,
             available_print_areas: di.available_print_areas ?? [],
@@ -1021,6 +1144,7 @@ async function _refreshOrdersAfterRetroactiveMatch(orderIds) {
           })
         }
       })
+      ensureLayoutEmptySlotsForOrder(orders.value[oi])
       if (orders.value[oi].unmatched_count === 0) fetchRates(orders.value[oi])
     } catch { /* best-effort — a manual refresh still picks this up */ }
   }
@@ -1030,7 +1154,10 @@ async function saveAllDrafts(order, item) {
   const bucket = _ensureBucket(item.id)
   let hasError = false
   for (const draft of bucket.drafts) {
-    if (!draft.print_area_name) {
+    if (!draft.file) {
+      draft.error = t('orders.design.selectFileError')
+      hasError = true
+    } else if (!draft.print_area_name) {
       draft.error = t('orders.design.selectPrintAreaError')
       hasError = true
     } else if (!draft.color_scope) {
@@ -1123,7 +1250,7 @@ function confirmUseCanvaDesign() {
     file,
     preview: URL.createObjectURL(file),
     print_area_name: null,
-    color_scope: null,
+    color_scope: hasProductColors(item) ? null : 'all',
     specific_colors: [],
     error: '',
   }
@@ -1231,7 +1358,7 @@ function confirmUseCdDesign() {
     file,
     preview: URL.createObjectURL(file),
     print_area_name: null,
-    color_scope: null,
+    color_scope: hasProductColors(item) ? null : 'all',
     specific_colors: [],
     error: '',
   }
@@ -1365,7 +1492,10 @@ async function openResizePopup(order, item, design, event) {
   try {
     const { data } = await ordersApi.getDesignSize(order.id, item.id, design.print_area_name)
     resizePopup.value = { order, item, design, loading: false, error: false, ...data }
-    resizeDraft.value = data.current_size_in
+    // No catalog default and no override yet (e.g. a DTF Back/Pocket area with
+    // only a dropdown of options) — start from the first catalog option rather
+    // than leaving the input blank/NaN.
+    resizeDraft.value = data.current_size_in ?? data.available_sizes?.[0]?.size_in ?? 0
     resizeAlwaysApply.value = data.always_applied
   } catch (e) {
     resizeError.value = e?.response?.data?.detail || t('orders.resizePopup.couldNotLoad')
@@ -1474,6 +1604,7 @@ async function loadOrders() {
     orders.value     = data.results ?? data
     totalCount.value = data.count      ?? orders.value.length
     totalItemCount.value = data.total_items ?? 0
+    orders.value.forEach(ensureLayoutEmptySlotsForOrder)
     // Auto-fetch rates for matched orders that don't have one yet
     if (mainTab.value === 'new_orders') {
       orders.value
@@ -2277,12 +2408,13 @@ const showQuickEditNotice = ref(false)
 // the backend can't yet tell (no established rule for this store covers
 // these field names). See saveMatch(): skipped entirely once a store has a
 // template/established rule, since the backend then already knows.
-const variationSelect   = ref(null)   // null, or { fields: {name: value}, checked: {name: bool} }
+const variationSelect   = ref(null)   // null, or { fields, establishedFields, checked: {name: bool} }
 let variationResolve    = null
 
-function askVariationKeys(fields) {
+function askVariationKeys(fields, establishedFields) {
   variationSelect.value = {
     fields,
+    establishedFields: establishedFields || {},
     checked: Object.fromEntries(Object.keys(fields).map(k => [k, false])),
   }
   return new Promise((resolve) => { variationResolve = resolve })
@@ -2309,6 +2441,10 @@ async function openMatch(order, item) {
   matchModal.value        = true
   isQuickEdit.value       = false
   showQuickEditNotice.value = false
+  // Defensive: a freshly opened modal must never show a leftover "Saving..."
+  // from a previous attempt — the Cancel/✕ buttons are now disabled while a
+  // save is in flight, so this is a belt-and-suspenders reset only.
+  matchSaving.value       = false
   await loadMatchProducts()
 }
 
@@ -2326,6 +2462,10 @@ async function loadMatchProducts() {
 async function selectProduct(product) {
   matchSelectedProd.value = product
   matchSelectedVar.value  = null
+  matchSizeFilter.value   = null
+  matchComboSelected.value = null
+  matchComboVar1.value    = null
+  matchComboVar2.value    = null
   matchVariants.value     = []
   matchVariantLoad.value  = true
   try {
@@ -2343,15 +2483,96 @@ function sizeRank(s) {
   const m = norm.match(/-?\d+(?:[.,]\d+)?/)
   return m ? 1000 + parseFloat(m[0].replace(',', '.')) : 9999
 }
+// Numeric "colors" (e.g. DTF's Transfer Size — "10 inch", "2 inch") must sort
+// by magnitude, largest first, or string order puts "10 inch" before "2 inch";
+// non-numeric colors (actual color names) keep alphabetical order.
+function colorRank(s) {
+  const m = (s || '').match(/-?\d+(?:[.,]\d+)?/)
+  return m ? parseFloat(m[0].replace(',', '.')) : null
+}
+function compareByColor(a, b) {
+  const ra = colorRank(a.color), rb = colorRank(b.color)
+  if (ra !== null && rb !== null) return rb - ra
+  return (a.color || '').localeCompare(b.color || '')
+}
 const sortedVariants = computed(() =>
   [...matchVariants.value].sort((a, b) => {
     const d = sizeRank(a.size) - sizeRank(b.size)
-    return d !== 0 ? d : (a.color||'').localeCompare(b.color||'')
+    return d !== 0 ? d : compareByColor(a, b)
   })
 )
 
+// Distinct "size"-axis values in display order — for a product with many of
+// them (e.g. DTF's 6 Print Layouts × ~19 Transfer Sizes each), showing all
+// size×color rows flattened at once is overwhelming. Buttoned up front, like
+// a shirt's size picker, so only the chosen size's colors list below.
+function sizeGroupOptions(variants) {
+  const seen = []
+  for (const v of variants) {
+    if (v.size && !seen.includes(v.size)) seen.push(v.size)
+  }
+  return seen
+}
+
+// Real seller orders sometimes print two areas on one transfer (e.g. "Front +
+// Sleeve") — the catalog itself only carries single-area Print Layout values
+// (see dtf_print_layout_axis memory), so a combo is built here from two of
+// them rather than being its own catalog variant. Only these 4 pairings are
+// real (seen in actual seller data); a combo button only appears when BOTH
+// its areas exist as single Layout values on the selected product.
+const PRINT_LAYOUT_COMBOS = [['Front', 'Back'], ['Front', 'Sleeve'], ['Back', 'Sleeve'], ['Pocket', 'Back']]
+function comboLayoutOptions(sizeOptions) {
+  return PRINT_LAYOUT_COMBOS
+    .filter(([a, b]) => sizeOptions.includes(a) && sizeOptions.includes(b))
+    .map(([a, b]) => ({ key: `${a} + ${b}`, areas: [a, b] }))
+}
+const matchSizeFilter = ref(null)
+const matchSizeOptions = computed(() => sizeGroupOptions(sortedVariants.value))
+const matchDisplayVariants = computed(() => {
+  if (matchSizeOptions.value.length <= 1) return sortedVariants.value
+  return matchSizeFilter.value ? sortedVariants.value.filter(v => v.size === matchSizeFilter.value) : []
+})
+const matchComboOptions = computed(() => comboLayoutOptions(matchSizeOptions.value))
+const matchComboSelected = ref(null)   // { key, areas: [a, b] } once a combo button is picked
+const matchComboVar1 = ref(null)
+const matchComboVar2 = ref(null)
+const matchComboVariants1 = computed(() =>
+  matchComboSelected.value ? sortedVariants.value.filter(v => v.size === matchComboSelected.value.areas[0]) : [])
+const matchComboVariants2 = computed(() =>
+  matchComboSelected.value ? sortedVariants.value.filter(v => v.size === matchComboSelected.value.areas[1]) : [])
+const matchComboTotal = computed(() =>
+  (Number(matchComboVar1.value?.cost) || 0) + (Number(matchComboVar2.value?.cost) || 0))
+
+function selectMatchSize(s) {
+  matchSizeFilter.value = s
+  matchSelectedVar.value = null
+  matchComboSelected.value = null
+  matchComboVar1.value = null
+  matchComboVar2.value = null
+}
+function selectMatchCombo(combo) {
+  matchComboSelected.value = combo
+  matchSizeFilter.value = null
+  matchSelectedVar.value = null
+  matchComboVar1.value = null
+  matchComboVar2.value = null
+}
+
+// Null unless a usable selection exists — either a plain single variant, or
+// a combo with BOTH areas' dropdowns filled in (a half-picked combo isn't
+// enough to match on, since either area's price is still unknown).
+function matchVariantPayload() {
+  if (matchComboSelected.value) {
+    if (!matchComboVar1.value || !matchComboVar2.value) return null
+    return { pc_variant_id: matchComboVar1.value.id, pc_variant_2_id: matchComboVar2.value.id }
+  }
+  if (matchSelectedVar.value) return { pc_variant_id: matchSelectedVar.value.id }
+  return null
+}
+
 async function saveMatch() {
-  if (!matchSelectedVar.value || !matchingItem.value) return
+  const payload = matchVariantPayload()
+  if (!payload || !matchingItem.value) return
 
   // Edit Item never offers this — it only ever changes this one order's item.
   let remember = false
@@ -2368,8 +2589,8 @@ async function saveMatch() {
   actionError.value = ''
   try {
     const { data: matchResp } = await ordersApi.match(matchOrderId.value, [{
-      item_id:       matchingItem.value.id,
-      pc_variant_id: matchSelectedVar.value.id,
+      item_id: matchingItem.value.id,
+      ...payload,
       remember,
     }])
     let retroactiveOrderIds = matchResp.retroactively_updated_order_ids ?? []
@@ -2378,11 +2599,11 @@ async function saveMatch() {
     // follows — this only decides whether a reusable store rule gets saved.
     const pending = matchResp.pending_variation_selection?.find(p => p.item_id === matchingItem.value.id)
     if (pending) {
-      const chosen = await askVariationKeys(pending.candidate_fields)
+      const chosen = await askVariationKeys(pending.candidate_fields, pending.established_fields)
       if (chosen !== null) {
         const { data: matchResp2 } = await ordersApi.match(matchOrderId.value, [{
-          item_id:       matchingItem.value.id,
-          pc_variant_id: matchSelectedVar.value.id,
+          item_id: matchingItem.value.id,
+          ...payload,
           remember:      true,
           variation_keys: chosen,
         }])
@@ -2412,6 +2633,8 @@ async function saveMatch() {
             pc_variant2_label:    di.pc_variant2_label,
             pc_variant_weight_oz: di.pc_variant_weight_oz,
             pc_variant_is_dark:   di.pc_variant_is_dark,
+            pc_variant_2_size:    di.pc_variant_2_size,
+            pc_variant_2_color:   di.pc_variant_2_color,
             display_image_url:    di.display_image_url,
             personalization:      di.personalization,
             available_print_areas: di.available_print_areas ?? [],
@@ -2420,6 +2643,7 @@ async function saveMatch() {
           })
         }
       })
+      ensureLayoutEmptySlotsForOrder(orders.value[oi])
       if (orders.value[oi].unmatched_count === 0)
         fetchRates(orders.value[oi])
     }
@@ -2447,16 +2671,28 @@ const addItemSku          = ref('')
 const addItemQty          = ref(1)
 const addItemSaving       = ref(false)
 
+// The Match Item / Add Item modals sit over the order list, but the page
+// behind them was still scrollable while one was open — lock it for as
+// long as either is open.
+watch([matchModal, addItemModal], ([m, a]) => {
+  document.body.style.overflow = (m || a) ? 'hidden' : ''
+})
+onUnmounted(() => { document.body.style.overflow = '' })
+
 function openAddItem(order) {
   addItemOrderId.value      = order.id
   addItemSearch.value       = ''
   addItemSelectedProd.value = null
   addItemVariants.value     = []
   addItemSelectedVar.value  = null
+  addItemComboSelected.value = null
+  addItemComboVar1.value    = null
+  addItemComboVar2.value    = null
   addItemName.value         = t('orders.addItemModal.defaultName')
   addItemSku.value          = ''
   addItemQty.value          = 1
   addItemModal.value        = true
+  addItemSaving.value       = false
   loadAddItemProducts()
 }
 
@@ -2474,6 +2710,10 @@ async function loadAddItemProducts() {
 async function selectAddItemProduct(product) {
   addItemSelectedProd.value = product
   addItemSelectedVar.value  = null
+  addItemSizeFilter.value   = null
+  addItemComboSelected.value = null
+  addItemComboVar1.value    = null
+  addItemComboVar2.value    = null
   addItemVariants.value     = []
   addItemVariantLoad.value  = true
   try {
@@ -2486,17 +2726,58 @@ async function selectAddItemProduct(product) {
 const addItemSortedVariants = computed(() =>
   [...addItemVariants.value].sort((a, b) => {
     const d = sizeRank(a.size) - sizeRank(b.size)
-    return d !== 0 ? d : (a.color||'').localeCompare(b.color||'')
+    return d !== 0 ? d : compareByColor(a, b)
   })
 )
+const addItemSizeFilter = ref(null)
+const addItemSizeOptions = computed(() => sizeGroupOptions(addItemSortedVariants.value))
+const addItemDisplayVariants = computed(() => {
+  if (addItemSizeOptions.value.length <= 1) return addItemSortedVariants.value
+  return addItemSizeFilter.value ? addItemSortedVariants.value.filter(v => v.size === addItemSizeFilter.value) : []
+})
+const addItemComboOptions = computed(() => comboLayoutOptions(addItemSizeOptions.value))
+const addItemComboSelected = ref(null)
+const addItemComboVar1 = ref(null)
+const addItemComboVar2 = ref(null)
+const addItemComboVariants1 = computed(() =>
+  addItemComboSelected.value ? addItemSortedVariants.value.filter(v => v.size === addItemComboSelected.value.areas[0]) : [])
+const addItemComboVariants2 = computed(() =>
+  addItemComboSelected.value ? addItemSortedVariants.value.filter(v => v.size === addItemComboSelected.value.areas[1]) : [])
+const addItemComboTotal = computed(() =>
+  (Number(addItemComboVar1.value?.cost) || 0) + (Number(addItemComboVar2.value?.cost) || 0))
+
+function selectAddItemSize(s) {
+  addItemSizeFilter.value = s
+  addItemSelectedVar.value = null
+  addItemComboSelected.value = null
+  addItemComboVar1.value = null
+  addItemComboVar2.value = null
+}
+function selectAddItemCombo(combo) {
+  addItemComboSelected.value = combo
+  addItemSizeFilter.value = null
+  addItemSelectedVar.value = null
+  addItemComboVar1.value = null
+  addItemComboVar2.value = null
+}
+
+function addItemVariantPayload() {
+  if (addItemComboSelected.value) {
+    if (!addItemComboVar1.value || !addItemComboVar2.value) return null
+    return { pc_variant_id: addItemComboVar1.value.id, pc_variant_2_id: addItemComboVar2.value.id }
+  }
+  if (addItemSelectedVar.value) return { pc_variant_id: addItemSelectedVar.value.id }
+  return null
+}
 
 async function saveAddItem() {
-  if (!addItemSelectedVar.value || !addItemOrderId.value) return
+  const payload = addItemVariantPayload()
+  if (!payload || !addItemOrderId.value) return
   addItemSaving.value = true
   actionError.value = ''
   try {
     const { data } = await ordersApi.addItem(addItemOrderId.value, {
-      pc_variant_id: addItemSelectedVar.value.id,
+      ...payload,
       quantity:      Number(addItemQty.value) || 1,
       name:          addItemName.value || t('orders.addItemModal.defaultName'),
       sku:           addItemSku.value || '',
@@ -3239,10 +3520,10 @@ function goPage(p) {
                             @mouseenter="formatOptions(item.raw_options).length && showOriginTooltip(item, $event)"
                             @mouseleave="hideOriginTooltip">
                             <div v-if="item.pc_variant_size" class="text-sm text-text-secondary">
-                              {{ item.pc_variant1_label || t('orders.item.sizeLabel') }}: <strong class="text-text-primary">{{ item.pc_variant_size }}</strong>
+                              {{ item.pc_variant1_label || t('orders.item.sizeLabel') }}: <strong class="text-text-primary">{{ comboLabel(item.pc_variant_size, item.pc_variant_2_size) }}</strong>
                             </div>
                             <div v-if="item.pc_variant_color" class="text-sm text-text-secondary">
-                              {{ item.pc_variant2_label || t('orders.item.colorLabel') }}: <strong class="text-text-primary">{{ item.pc_variant_color }}</strong>
+                              {{ item.pc_variant2_label || t('orders.item.colorLabel') }}: <strong class="text-text-primary">{{ comboLabelByArea(item.pc_variant_color, item.pc_variant_2_color, item.pc_variant_size, item.pc_variant_2_size) }}</strong>
                             </div>
                           </div>
                         </template>
@@ -3396,20 +3677,26 @@ function goPage(p) {
                         <div v-for="draft in _getDrafts(item.id)" :key="draft._id"
                           class="relative shrink-0 w-40 flex flex-col">
                           <label class="relative w-40 h-40 rounded-lg border-2 border-dashed flex items-center justify-center cursor-pointer overflow-hidden transition group"
-                            :style="CHECKER_BG"
-                            :class="dragOverTarget === 'draft-' + draft._id ? 'border-accent bg-accent/5' : 'border-card-border hover:border-accent'"
+                            :style="draft.file ? CHECKER_BG : {}"
+                            :class="[dragOverTarget === 'draft-' + draft._id ? 'border-accent bg-accent/5' : 'border-card-border hover:border-accent', !draft.file ? 'bg-gray-50' : '']"
                             @mousedown.stop
                             @dragover.prevent.stop="dragOverTarget = 'draft-' + draft._id"
                             @dragleave.prevent="dragOverTarget = null"
                             @drop.prevent.stop="e => { dragOverTarget = null; replaceDraftFile(item, draft._id, e.dataTransfer.files) }">
-                            <img :src="draft.preview" class="w-full h-full object-contain" />
-                            <div class="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                              <span class="text-white text-xs font-semibold">{{ t('orders.design.change') }}</span>
-                            </div>
+                            <template v-if="draft.file">
+                              <img :src="draft.preview" class="w-full h-full object-contain" />
+                              <div class="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                                <span class="text-white text-xs font-semibold">{{ t('orders.design.change') }}</span>
+                              </div>
+                            </template>
+                            <template v-else>
+                              <span class="text-3xl text-text-muted">+</span>
+                              <span class="absolute bottom-1.5 left-0 right-0 text-center text-xs font-semibold text-text-muted truncate px-1">{{ draft.print_area_name }}</span>
+                            </template>
                             <input type="file" accept=".png,image/png" class="hidden"
                               @change="e => replaceDraftFile(item, draft._id, e.target.files)" />
                             <!-- Magnifier top-left -->
-                            <button @mousedown.stop @click.stop="zoomedImage = draft.preview; zoomedImageKind = 'design'"
+                            <button v-if="draft.file" @mousedown.stop @click.stop="zoomedImage = draft.preview; zoomedImageKind = 'design'"
                               class="absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-white/80 shadow flex items-center justify-center text-gray-500 text-xs opacity-0 group-hover:opacity-100 transition-opacity">🔍</button>
                             <!-- Remove draft top-right -->
                             <button @mousedown.stop @click.stop="cancelDraft(item.id, draft._id)"
@@ -3418,16 +3705,21 @@ function goPage(p) {
 
                           <!-- Two independent triggers — print area / color — each opens its own
                                popover (Teleported to body, see below, since this card sits inside an
-                               overflow-x-auto strip that would otherwise clip them) -->
+                               overflow-x-auto strip that would otherwise clip them). A Print Layout
+                               match fixes the area outright, so it renders as a plain label instead
+                               of a picker trigger (see printLayoutAreas/_fixedArea). -->
                           <div class="mt-1.5 flex gap-0.5">
-                            <button type="button" @mousedown.stop @click.stop="toggleDraftPicker(draft, 'area', $event)"
+                            <span v-if="draft._fixedArea"
+                              class="flex-1 min-w-0 text-center text-xs font-semibold tracking-tight bg-gray-100 rounded px-1 py-1 text-text-primary truncate"
+                              style="word-spacing:-1px">{{ draft.print_area_name }}</span>
+                            <button v-else type="button" @mousedown.stop @click.stop="toggleDraftPicker(draft, 'area', $event)"
                               class="flex-1 min-w-0 flex items-center justify-between text-xs font-semibold tracking-tight bg-gray-100 rounded px-1 py-1 hover:bg-gray-200 transition"
                               style="word-spacing:-1px"
                               :class="draft.print_area_name ? 'text-text-primary' : 'text-text-muted'">
                               <span class="truncate">{{ areaSummaryLabel(draft) }}</span>
                               <span class="text-text-muted shrink-0 text-[8px] ml-0.5">▾</span>
                             </button>
-                            <button type="button" @mousedown.stop @click.stop="toggleDraftPicker(draft, 'color', $event)"
+                            <button v-if="hasProductColors(item)" type="button" @mousedown.stop @click.stop="toggleDraftPicker(draft, 'color', $event)"
                               class="flex-1 min-w-0 flex items-center justify-between text-xs font-semibold tracking-tight bg-gray-100 rounded px-1 py-1 hover:bg-gray-200 transition"
                               style="word-spacing:-1px"
                               :class="draft.color_scope ? 'text-text-primary' : 'text-text-muted'">
@@ -3440,8 +3732,10 @@ function goPage(p) {
                         </div>
                       </template>
 
-                      <!-- Add slot -->
-                      <div class="shrink-0 w-40 flex flex-col">
+                      <!-- Add slot — hidden for a Print Layout match: its area count is
+                           fixed by the match itself (see ensureLayoutEmptySlots), not
+                           something the seller can add more of, unlike a regular shirt. -->
+                      <div v-if="!printLayoutAreas(item)" class="shrink-0 w-40 flex flex-col">
                         <label class="w-40 h-40 rounded-lg border-2 border-dashed bg-gray-50 flex items-center justify-center text-3xl transition cursor-pointer"
                           :class="dragOverTarget === 'add-' + item.id
                             ? 'border-accent text-accent bg-accent/5 scale-[1.02]'
@@ -3925,8 +4219,8 @@ function goPage(p) {
               </span>
             </div>
           </div>
-          <button @click="matchModal = false"
-            class="text-text-muted hover:text-text-primary text-xl leading-none shrink-0">✕</button>
+          <button @click="matchModal = false" :disabled="matchSaving"
+            class="text-text-muted hover:text-text-primary text-xl leading-none shrink-0 disabled:opacity-40 disabled:cursor-not-allowed">✕</button>
         </div>
 
         <!-- Search -->
@@ -3969,24 +4263,73 @@ function goPage(p) {
               <div class="px-4 py-2 text-xs font-semibold text-text-secondary border-b border-card-border bg-sidebar-bg/50 sticky top-0">
                 {{ matchSelectedProd.name }}
               </div>
-              <button v-for="v in sortedVariants" :key="v.id"
-                @click="matchSelectedVar = v"
-                class="w-full text-left flex items-center gap-3 px-4 py-3 border-b border-card-border transition hover:bg-sidebar-bg"
-                :class="matchSelectedVar?.id === v.id ? 'bg-accent-light' : ''">
-                <span v-if="v.size"
-                  class="shrink-0 min-w-[36px] text-center text-xs font-bold px-2 py-0.5 rounded bg-gray-100 text-gray-700">
-                  {{ v.size }}
-                </span>
-                <span v-else class="shrink-0 min-w-[36px] text-center text-xs text-text-muted">—</span>
-                <span class="flex-1 text-sm">{{ v.color || '—' }}</span>
-                <span :title="v.is_dark ? t('orders.matchModal.darkGarmentTitle') : t('orders.matchModal.lightGarmentTitle')"
-                  class="w-3.5 h-3.5 rounded-full border shrink-0"
-                  :class="v.is_dark ? 'bg-gray-900 border-gray-600' : 'bg-white border-gray-400'"></span>
-                <span class="text-xs text-text-secondary font-medium shrink-0">
-                  ${{ Number(v.cost).toFixed(2) }}
-                </span>
-                <span v-if="matchSelectedVar?.id === v.id" class="text-accent shrink-0">✓</span>
-              </button>
+              <!-- Size-axis picker shown up front (like a shirt's size buttons) when
+                   there's more than one — a product like DTF has 6 Print Layouts ×
+                   ~19 Transfer Sizes each, which is overwhelming flattened into one
+                   list (see matchSizeOptions/matchDisplayVariants). Combo buttons
+                   (e.g. "Front + Sleeve") cover real two-area orders — see
+                   comboLayoutOptions/matchComboSelected. -->
+              <div v-if="matchSizeOptions.length > 1 || matchComboOptions.length"
+                class="flex flex-wrap gap-1.5 px-4 py-3 border-b border-card-border">
+                <button v-for="s in matchSizeOptions" :key="s" type="button"
+                  @click="selectMatchSize(s)"
+                  class="text-xs font-semibold px-2.5 py-1 rounded-full border transition"
+                  :class="matchSizeFilter === s ? 'bg-accent text-white border-accent' : 'bg-gray-100 text-gray-700 border-transparent hover:bg-gray-200'">
+                  {{ s }}
+                </button>
+                <button v-for="combo in matchComboOptions" :key="combo.key" type="button"
+                  @click="selectMatchCombo(combo)"
+                  class="text-xs font-semibold px-2.5 py-1 rounded-full border transition"
+                  :class="matchComboSelected?.key === combo.key ? 'bg-accent text-white border-accent' : 'bg-gray-100 text-gray-700 border-transparent hover:bg-gray-200'">
+                  {{ combo.key }}
+                </button>
+              </div>
+
+              <!-- Combo selected: one dropdown per print area, prices summed below. -->
+              <div v-if="matchComboSelected" class="p-4 space-y-3">
+                <div v-for="(areaVariants, idx) in [matchComboVariants1, matchComboVariants2]" :key="idx">
+                  <label class="text-xs font-medium text-text-muted block mb-1">
+                    {{ matchComboSelected.areas[idx] }}
+                  </label>
+                  <select
+                    :value="(idx === 0 ? matchComboVar1 : matchComboVar2)?.id ?? ''"
+                    @change="(e) => { const v = areaVariants.find(x => x.id === Number(e.target.value)) || null; if (idx === 0) matchComboVar1 = v; else matchComboVar2 = v }"
+                    class="w-full rounded-lg border border-card-border px-2 py-1.5 text-sm">
+                    <option value="" disabled>{{ t('orders.matchModal.selectSizePrompt') }}</option>
+                    <option v-for="v in areaVariants" :key="v.id" :value="v.id">
+                      {{ v.color }} — ${{ Number(v.cost).toFixed(2) }}
+                    </option>
+                  </select>
+                </div>
+                <div v-if="matchComboVar1 && matchComboVar2" class="text-sm font-semibold text-text-primary text-right">
+                  ${{ Number(matchComboVar1.cost).toFixed(2) }} + ${{ Number(matchComboVar2.cost).toFixed(2) }}
+                  = ${{ matchComboTotal.toFixed(2) }}
+                </div>
+              </div>
+
+              <template v-else>
+                <div v-if="matchSizeOptions.length > 1 && !matchSizeFilter" class="p-6 text-center text-sm text-text-muted">
+                  {{ t('orders.matchModal.selectSizePrompt') }}
+                </div>
+                <button v-for="v in matchDisplayVariants" :key="v.id"
+                  @click="matchSelectedVar = v"
+                  class="w-full text-left flex items-center gap-3 px-4 py-3 border-b border-card-border transition hover:bg-sidebar-bg"
+                  :class="matchSelectedVar?.id === v.id ? 'bg-accent-light' : ''">
+                  <span v-if="v.size && matchSizeOptions.length <= 1"
+                    class="shrink-0 min-w-[36px] text-center text-xs font-bold px-2 py-0.5 rounded bg-gray-100 text-gray-700">
+                    {{ v.size }}
+                  </span>
+                  <span v-else-if="matchSizeOptions.length <= 1" class="shrink-0 min-w-[36px] text-center text-xs text-text-muted">—</span>
+                  <span class="flex-1 text-sm">{{ v.color || '—' }}</span>
+                  <span :title="v.is_dark ? t('orders.matchModal.darkGarmentTitle') : t('orders.matchModal.lightGarmentTitle')"
+                    class="w-3.5 h-3.5 rounded-full border shrink-0"
+                    :class="v.is_dark ? 'bg-gray-900 border-gray-600' : 'bg-white border-gray-400'"></span>
+                  <span class="text-xs text-text-secondary font-medium shrink-0">
+                    ${{ Number(v.cost).toFixed(2) }}
+                  </span>
+                  <span v-if="matchSelectedVar?.id === v.id" class="text-accent shrink-0">✓</span>
+                </button>
+              </template>
             </template>
           </div>
 
@@ -3995,9 +4338,9 @@ function goPage(p) {
         <!-- Footer -->
         <div class="px-5 py-4 border-t border-card-border shrink-0 flex items-center justify-end gap-3">
           <div class="flex gap-2 shrink-0">
-            <button @click="matchModal = false" class="btn-secondary text-sm">{{ t('common.cancel') }}</button>
+            <button @click="matchModal = false" :disabled="matchSaving" class="btn-secondary text-sm disabled:opacity-50">{{ t('common.cancel') }}</button>
             <button @click="saveMatch"
-              :disabled="!matchSelectedVar || matchSaving"
+              :disabled="!matchVariantPayload() || matchSaving"
               class="btn-primary text-sm disabled:opacity-50">
               {{ matchSaving ? t('orders.matchModal.saving') : t('orders.matchModal.confirmMatch') }}
             </button>
@@ -4035,6 +4378,13 @@ function goPage(p) {
             <p class="text-xs text-text-secondary">
               {{ t('orders.variationSelect.message') }}
             </p>
+            <div v-if="Object.keys(variationSelect.establishedFields).length" class="space-y-1.5">
+              <label v-for="(value, name) in variationSelect.establishedFields" :key="name"
+                class="flex items-start gap-2 text-sm opacity-60" :title="t('orders.variationSelect.alreadyKnownTitle')">
+                <input type="checkbox" checked disabled class="mt-0.5" />
+                <span><strong class="text-text-primary">{{ name }}:</strong> {{ value }}</span>
+              </label>
+            </div>
             <div class="space-y-1.5">
               <label v-for="(value, name) in variationSelect.fields" :key="name"
                 class="flex items-start gap-2 text-sm cursor-pointer">
@@ -4067,8 +4417,8 @@ function goPage(p) {
               {{ t('orders.addItemModal.description') }}
             </div>
           </div>
-          <button @click="addItemModal = false"
-            class="text-text-muted hover:text-text-primary text-xl leading-none shrink-0">✕</button>
+          <button @click="addItemModal = false" :disabled="addItemSaving"
+            class="text-text-muted hover:text-text-primary text-xl leading-none shrink-0 disabled:opacity-40 disabled:cursor-not-allowed">✕</button>
         </div>
 
         <!-- Search -->
@@ -4111,24 +4461,66 @@ function goPage(p) {
               <div class="px-4 py-2 text-xs font-semibold text-text-secondary border-b border-card-border bg-sidebar-bg/50 sticky top-0">
                 {{ addItemSelectedProd.name }}
               </div>
-              <button v-for="v in addItemSortedVariants" :key="v.id"
-                @click="addItemSelectedVar = v"
-                class="w-full text-left flex items-center gap-3 px-4 py-3 border-b border-card-border transition hover:bg-sidebar-bg"
-                :class="addItemSelectedVar?.id === v.id ? 'bg-accent-light' : ''">
-                <span v-if="v.size"
-                  class="shrink-0 min-w-[36px] text-center text-xs font-bold px-2 py-0.5 rounded bg-gray-100 text-gray-700">
-                  {{ v.size }}
-                </span>
-                <span v-else class="shrink-0 min-w-[36px] text-center text-xs text-text-muted">—</span>
-                <span class="flex-1 text-sm">{{ v.color || '—' }}</span>
-                <span :title="v.is_dark ? t('orders.matchModal.darkGarmentTitle') : t('orders.matchModal.lightGarmentTitle')"
-                  class="w-3.5 h-3.5 rounded-full border shrink-0"
-                  :class="v.is_dark ? 'bg-gray-900 border-gray-600' : 'bg-white border-gray-400'"></span>
-                <span class="text-xs text-text-secondary font-medium shrink-0">
-                  ${{ Number(v.cost).toFixed(2) }}
-                </span>
-                <span v-if="addItemSelectedVar?.id === v.id" class="text-accent shrink-0">✓</span>
-              </button>
+              <div v-if="addItemSizeOptions.length > 1 || addItemComboOptions.length"
+                class="flex flex-wrap gap-1.5 px-4 py-3 border-b border-card-border">
+                <button v-for="s in addItemSizeOptions" :key="s" type="button"
+                  @click="selectAddItemSize(s)"
+                  class="text-xs font-semibold px-2.5 py-1 rounded-full border transition"
+                  :class="addItemSizeFilter === s ? 'bg-accent text-white border-accent' : 'bg-gray-100 text-gray-700 border-transparent hover:bg-gray-200'">
+                  {{ s }}
+                </button>
+                <button v-for="combo in addItemComboOptions" :key="combo.key" type="button"
+                  @click="selectAddItemCombo(combo)"
+                  class="text-xs font-semibold px-2.5 py-1 rounded-full border transition"
+                  :class="addItemComboSelected?.key === combo.key ? 'bg-accent text-white border-accent' : 'bg-gray-100 text-gray-700 border-transparent hover:bg-gray-200'">
+                  {{ combo.key }}
+                </button>
+              </div>
+
+              <div v-if="addItemComboSelected" class="p-4 space-y-3">
+                <div v-for="(areaVariants, idx) in [addItemComboVariants1, addItemComboVariants2]" :key="idx">
+                  <label class="text-xs font-medium text-text-muted block mb-1">
+                    {{ addItemComboSelected.areas[idx] }}
+                  </label>
+                  <select
+                    :value="(idx === 0 ? addItemComboVar1 : addItemComboVar2)?.id ?? ''"
+                    @change="(e) => { const v = areaVariants.find(x => x.id === Number(e.target.value)) || null; if (idx === 0) addItemComboVar1 = v; else addItemComboVar2 = v }"
+                    class="w-full rounded-lg border border-card-border px-2 py-1.5 text-sm">
+                    <option value="" disabled>{{ t('orders.matchModal.selectSizePrompt') }}</option>
+                    <option v-for="v in areaVariants" :key="v.id" :value="v.id">
+                      {{ v.color }} — ${{ Number(v.cost).toFixed(2) }}
+                    </option>
+                  </select>
+                </div>
+                <div v-if="addItemComboVar1 && addItemComboVar2" class="text-sm font-semibold text-text-primary text-right">
+                  ${{ Number(addItemComboVar1.cost).toFixed(2) }} + ${{ Number(addItemComboVar2.cost).toFixed(2) }}
+                  = ${{ addItemComboTotal.toFixed(2) }}
+                </div>
+              </div>
+
+              <template v-else>
+                <div v-if="addItemSizeOptions.length > 1 && !addItemSizeFilter" class="p-6 text-center text-sm text-text-muted">
+                  {{ t('orders.matchModal.selectSizePrompt') }}
+                </div>
+                <button v-for="v in addItemDisplayVariants" :key="v.id"
+                  @click="addItemSelectedVar = v"
+                  class="w-full text-left flex items-center gap-3 px-4 py-3 border-b border-card-border transition hover:bg-sidebar-bg"
+                  :class="addItemSelectedVar?.id === v.id ? 'bg-accent-light' : ''">
+                  <span v-if="v.size && addItemSizeOptions.length <= 1"
+                    class="shrink-0 min-w-[36px] text-center text-xs font-bold px-2 py-0.5 rounded bg-gray-100 text-gray-700">
+                    {{ v.size }}
+                  </span>
+                  <span v-else-if="addItemSizeOptions.length <= 1" class="shrink-0 min-w-[36px] text-center text-xs text-text-muted">—</span>
+                  <span class="flex-1 text-sm">{{ v.color || '—' }}</span>
+                  <span :title="v.is_dark ? t('orders.matchModal.darkGarmentTitle') : t('orders.matchModal.lightGarmentTitle')"
+                    class="w-3.5 h-3.5 rounded-full border shrink-0"
+                    :class="v.is_dark ? 'bg-gray-900 border-gray-600' : 'bg-white border-gray-400'"></span>
+                  <span class="text-xs text-text-secondary font-medium shrink-0">
+                    ${{ Number(v.cost).toFixed(2) }}
+                  </span>
+                  <span v-if="addItemSelectedVar?.id === v.id" class="text-accent shrink-0">✓</span>
+                </button>
+              </template>
             </template>
           </div>
         </div>
@@ -4151,9 +4543,9 @@ function goPage(p) {
             </div>
           </div>
           <div class="flex justify-end gap-2">
-            <button @click="addItemModal = false" class="btn-secondary text-sm">{{ t('common.cancel') }}</button>
+            <button @click="addItemModal = false" :disabled="addItemSaving" class="btn-secondary text-sm disabled:opacity-50">{{ t('common.cancel') }}</button>
             <button @click="saveAddItem"
-              :disabled="!addItemSelectedVar || addItemSaving"
+              :disabled="!addItemVariantPayload() || addItemSaving"
               class="btn-primary text-sm disabled:opacity-50">
               {{ addItemSaving ? t('orders.addItemModal.adding') : t('orders.addItemModal.title') }}
             </button>
@@ -4743,6 +5135,18 @@ function goPage(p) {
         <div v-else-if="resizePopup.error" class="text-xs text-red-600 py-1">{{ resizeError }}</div>
         <template v-else>
           <div class="text-xs text-text-muted">{{ t('orders.resizePopup.catalogSize', { size: resizePopup.catalog_size_in }) }}</div>
+
+          <!-- Catalog-defined sizes for this print area (e.g. DTF's per-area Back/
+               Pocket/Sleeve options) — picking one just fills the number input below,
+               which stays the single source of truth saveResize() reads from. -->
+          <select v-if="resizePopup.available_sizes?.length" :value="resizeDraft"
+            @change="e => resizeDraft = Number(e.target.value)"
+            class="w-full rounded-lg border border-card-border px-2 py-1 text-xs">
+            <option v-for="opt in resizePopup.available_sizes" :key="opt.label" :value="opt.size_in">{{ opt.label }}</option>
+            <option v-if="!resizePopup.available_sizes.some(o => o.size_in === resizeDraft)" :value="resizeDraft">
+              {{ t('orders.resizePopup.customSize') }}
+            </option>
+          </select>
 
           <div class="flex items-center justify-center gap-2">
             <button type="button" @click="stepResize(-1)" :disabled="resizeDraft <= resizePopup.min_size_in"

@@ -80,7 +80,6 @@ export default {
   rushToShippingTooltip: 'Rush to {label} shipping',
   pickingNewRateLabel: 'Picking a new rate…',
   copyTrackingTooltip: 'Copy tracking #',
-  voidedLabel: 'voided',
   needsNewLabelHeader: 'Needs a new label',
   cancelOrderButton: 'Cancel Order',
   buyNewLabelButton: 'Buy New Label',

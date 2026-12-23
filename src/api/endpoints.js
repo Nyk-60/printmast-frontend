@@ -289,7 +289,7 @@ export const coreApi = {
 
 export const financeApi = {
   // Sub-user (own)
-  mySummary:      ()        => api.get('/finance/my/summary/'),
+  mySummary:      (params)  => api.get('/finance/my/summary/', { params }),
   myTransactions: (params)  => api.get('/finance/my/transactions/', { params }),
   myDownload:     (params)  => api.get('/finance/my/download/', { params, responseType: 'blob' }),
   myInvoices:     (params)  => api.get('/finance/my/invoices/', { params }),

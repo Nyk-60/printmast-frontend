@@ -840,6 +840,9 @@ onMounted(() => {
 const priceLabel = computed(() => t('productFormModal.step3.priceLabel'))
 const v1Label    = computed(() => dims.value[0].label || t('productFormModal.defaultVar1Label'))
 const v2Label    = computed(() => dims.value[1].label || t('productFormModal.defaultVar2Label'))
+// variant2_label is a free-form relabel (e.g. DTF's "Transfer Size") stored in English
+// regardless of UI language, so compare against the literal default, not the translated placeholder.
+const isColorAxis = computed(() => (dims.value[1]?.label || '').trim().toLowerCase() === 'color')
 </script>
 
 <template>
@@ -1238,7 +1241,7 @@ const v2Label    = computed(() => dims.value[1].label || t('productFormModal.def
                     <th v-if="numDims >= 2" class="text-left px-3 py-2">{{ v2Label }}</th>
                     <th class="text-left px-3 py-2">{{ priceLabel }} *</th>
                     <th class="text-left px-3 py-2">{{ t('productFormModal.step3.weightOzHeader') }}</th>
-                    <th class="text-center px-3 py-2">{{ t('productFormModal.step3.darkQuestion') }}</th>
+                    <th v-if="isColorAxis" class="text-center px-3 py-2">{{ t('productFormModal.step3.darkQuestion') }}</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-card-border">
@@ -1258,7 +1261,7 @@ const v2Label    = computed(() => dims.value[1].label || t('productFormModal.def
                       <input v-model="row.weight" type="number" step="0.01" min="0" placeholder="0"
                         class="w-20 rounded-lg border border-card-border px-2 py-1 text-sm" />
                     </td>
-                    <td class="px-3 py-1.5 text-center">
+                    <td v-if="isColorAxis" class="px-3 py-1.5 text-center">
                       <input type="checkbox" v-model="row.is_dark" class="accent-accent" />
                     </td>
                   </tr>
@@ -1408,7 +1411,7 @@ const v2Label    = computed(() => dims.value[1].label || t('productFormModal.def
 
             <!-- Color Settings — two-card layout: Dark | Light.
                  Clicking a color chip moves it to the other card. -->
-            <div v-if="uniqueColors.length" class="rounded-xl border border-card-border overflow-hidden">
+            <div v-if="isColorAxis && uniqueColors.length" class="rounded-xl border border-card-border overflow-hidden">
               <div class="px-4 py-2 bg-sidebar-bg border-b border-card-border flex items-center justify-between">
                 <span class="text-xs font-semibold text-text-muted uppercase tracking-wide">{{ t('productFormModal.variantsTab.colorSettingsHeader') }}</span>
                 <span class="text-xs text-text-muted">{{ t('productFormModal.variantsTab.clickToMove') }}</span>
@@ -1614,7 +1617,7 @@ const v2Label    = computed(() => dims.value[1].label || t('productFormModal.def
                       <th class="text-left px-3 py-2">{{ v2Label }}</th>
                       <th class="text-right px-3 py-2">{{ t('productFormModal.variantsTab.priceHeader') }}</th>
                       <th class="text-right px-3 py-2">{{ t('productFormModal.variantsTab.weightHeader') }}</th>
-                      <th class="text-center px-3 py-2">{{ t('productFormModal.variantsTab.darkHeader') }}</th>
+                      <th v-if="isColorAxis" class="text-center px-3 py-2">{{ t('productFormModal.variantsTab.darkHeader') }}</th>
                       <th class="px-3 py-2"></th>
                     </tr>
                   </thead>
@@ -1636,7 +1639,7 @@ const v2Label    = computed(() => dims.value[1].label || t('productFormModal.def
                         <td class="px-3 py-2 text-right text-text-secondary">
                           {{ v.weight_oz ? v.weight_oz + ' oz' : '—' }}
                         </td>
-                        <td class="px-3 py-2 text-center text-xs" :class="v.color ? (v.is_dark ? 'text-text-primary' : 'text-text-muted') : 'text-text-muted'">{{ v.color ? (v.is_dark ? t('productFormModal.variantsTab.darkHeader') : t('productFormModal.variantsTab.light')) : '—' }}</td>
+                        <td v-if="isColorAxis" class="px-3 py-2 text-center text-xs" :class="v.color ? (v.is_dark ? 'text-text-primary' : 'text-text-muted') : 'text-text-muted'">{{ v.color ? (v.is_dark ? t('productFormModal.variantsTab.darkHeader') : t('productFormModal.variantsTab.light')) : '—' }}</td>
                         <td class="px-3 py-2">
                           <div class="flex gap-2 justify-end items-center">
                             <button v-if="role !== 'superadmin'" @click="toggleActive(v)"
@@ -1663,7 +1666,7 @@ const v2Label    = computed(() => dims.value[1].label || t('productFormModal.def
                           <input v-model="editVData.weight" type="number" step="0.01" min="0"
                             class="w-20 rounded border border-card-border px-2 py-1 text-sm" />
                         </td>
-                        <td class="px-3 py-1.5 text-center text-xs" :class="v.color ? (v.is_dark ? 'text-text-primary' : 'text-text-muted') : 'text-text-muted'">
+                        <td v-if="isColorAxis" class="px-3 py-1.5 text-center text-xs" :class="v.color ? (v.is_dark ? 'text-text-primary' : 'text-text-muted') : 'text-text-muted'">
                           {{ v.color ? (v.is_dark ? t('productFormModal.variantsTab.darkHeader') : t('productFormModal.variantsTab.light')) : '—' }}
                         </td>
                         <td class="px-3 py-1.5">
@@ -1731,7 +1734,7 @@ const v2Label    = computed(() => dims.value[1].label || t('productFormModal.def
                         class="w-full rounded-lg border border-card-border px-2 py-1.5 text-sm" />
                     </div>
                   </div>
-                  <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
+                  <label v-if="isColorAxis" class="flex items-center gap-2 text-sm cursor-pointer select-none">
                     <input type="checkbox" v-model="newVData.is_dark" class="accent-accent" />
                     <span class="text-xs text-text-secondary">{{ t('productFormModal.variantsTab.darkGarment') }}</span>
                   </label>

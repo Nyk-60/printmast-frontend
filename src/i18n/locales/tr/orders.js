@@ -167,6 +167,7 @@ export default {
     selectPrintAreaError: 'Lütfen bir baskı alanı seçin.',
     selectColorError: 'Lütfen bir renk seçin.',
     selectAtLeastOneColorError: 'Lütfen en az bir renk seçin.',
+    selectFileError: 'Lütfen bu baskı alanı için bir tasarım yükleyin.',
     notPngFile: '"{name}" bir PNG dosyası değil. Yalnızca PNG dosyaları kabul edilir.',
     fileTooLarge: '"{name}" çok büyük ({size} MB). Azami boyut 20 MB\'dir.',
     serverError: 'Sunucu hatası {status}',
@@ -242,6 +243,7 @@ export default {
     noProductsFound: 'Ürün bulunamadı',
     sizesAndColors: '{sizes} beden · {colors} renk',
     selectProductPrompt: '← Bir ürün seçin',
+    selectSizePrompt: '↑ Bir boyut seçin',
     loadingVariants: 'Varyantlar yükleniyor…',
     noVariants: 'Varyant yok',
     darkGarmentTitle: 'Koyu renkli ürün',
@@ -257,6 +259,7 @@ export default {
   variationSelect: {
     title: 'Bunlardan hangileri bu ürünü tanımlıyor?',
     message: 'Bu mağazanın bu alanları kapsayan kayıtlı bir kuralı henüz yok. Gerçek bir beden/renk/stil varyasyonu olanları işaretleyin — kalanları işaretlemeyin (bir not veya özel alan gibi siparişe özel metinler).',
+    alreadyKnownTitle: 'Bu mağaza için zaten gerçek bir varyasyon olarak tanınıyor — otomatik olarak dahil edilir.',
     notNow: 'Şimdi Değil',
   },
   addItemModal: {
@@ -347,6 +350,8 @@ export default {
   resizePopup: {
     title: 'Baskı Boyutu — {area}',
     catalogSize: 'Katalog boyutu: {size}"',
+    chooseSize: 'Boyut seç',
+    customSize: 'Özel boyut…',
     range: 'Aralık: {min}" – {max}"',
     alwaysApply: 'Bu tasarım için bu boyutu her zaman kullan (gelecekteki siparişler dahil)',
     couldNotLoad: 'Baskı boyutu yüklenemedi.',

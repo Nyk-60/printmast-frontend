@@ -12,6 +12,12 @@ const error = ref('')
 // ── Stores (alphabetical buttons) + which one is open ─────────────────────────
 const stores = ref([])
 const storesSorted = computed(() => [...stores.value].sort((a, b) => a.name.localeCompare(b.name)))
+const storeSearch = ref('')
+const storesFiltered = computed(() => {
+  const q = storeSearch.value.trim().toLowerCase()
+  if (!q) return storesSorted.value
+  return storesSorted.value.filter((s) => s.name.toLowerCase().includes(q))
+})
 const selectedStoreId = ref(null)
 const selectedStore = computed(() => storesSorted.value.find((s) => s.id === selectedStoreId.value) || null)
 
@@ -73,6 +79,7 @@ async function fetchMappings(append = false) {
   if (!selectedStoreId.value) return
   if (append) mappingsLoadingMore.value = true
   else mappingsLoading.value = true
+  error.value = ''
   try {
     const params = { page: mappingsPage.value, page_size: MAPPINGS_PAGE_SIZE, store_id: selectedStoreId.value }
     if (mappingSearch.value)   params.search      = mappingSearch.value
@@ -83,7 +90,10 @@ async function fetchMappings(append = false) {
     mappings.value = append ? [...mappings.value, ...results] : results
     mappingsCount.value = data.count ?? mappings.value.length
     mappingsHasNext.value = !!data.next
-  } catch { if (!append) mappings.value = [] }
+  } catch {
+    if (!append) { mappings.value = []; mappingsCount.value = 0 }
+    error.value = t('myTemplates.loadMappingsFailed')
+  }
   finally { mappingsLoading.value = false; mappingsLoadingMore.value = false }
 }
 function searchMappings() {
@@ -113,6 +123,19 @@ function variantPairs(key) {
     return { name: part.slice(0, idx), value: part.slice(idx + 1) }
   })
   return orderPairs(pairs)
+}
+// A combo Print Layout mapping (e.g. "Front + Sleeve") targets two separate
+// single-area catalog variants — pc_variant_2_* holds the second area's
+// value only for those; ordinary mappings never have it.
+function comboLabel(primary, secondary) {
+  return secondary ? `${primary} + ${secondary}` : primary
+}
+// For the second axis (e.g. Transfer Size) of a combo mapping, label each
+// value with the area it belongs to ("Front: 3 inch, Back: 3 inch") instead
+// of just concatenating the two values, since they're otherwise indistinguishable.
+function comboLabelByArea(size1, size2, area1, area2) {
+  if (!size2) return size1
+  return `${area1}: ${size1}, ${area2}: ${size2}`
 }
 function formatVariant(key) {
   return (key || '').split('|').filter(Boolean).map((part) => {
@@ -394,12 +417,17 @@ function formatLogTime(iso) {
     <div v-if="!selectedStoreId">
       <h2 class="text-sm font-bold text-text-primary uppercase tracking-wide mb-2">{{ t('myTemplates.stores.heading') }}</h2>
       <div v-if="!storesSorted.length" class="text-sm text-text-muted">{{ t('myTemplates.stores.empty') }}</div>
-      <div v-else class="flex flex-wrap gap-2">
-        <button v-for="s in storesSorted" :key="s.id" @click="selectStore(s)"
-          class="min-w-[140px] px-4 py-3 rounded-xl border border-card-border bg-white text-left text-sm font-semibold hover:border-accent hover:bg-accent-light transition">
-          {{ s.name }}
-        </button>
-      </div>
+      <template v-else>
+        <input v-model="storeSearch" type="text" :placeholder="t('myTemplates.stores.searchPlaceholder')"
+          class="w-full max-w-xs mb-3 px-3 py-2 rounded-lg border border-card-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-accent" />
+        <div v-if="!storesFiltered.length" class="text-sm text-text-muted">{{ t('myTemplates.stores.noMatches') }}</div>
+        <div v-else class="flex flex-wrap gap-2">
+          <button v-for="s in storesFiltered" :key="s.id" @click="selectStore(s)"
+            class="min-w-[140px] px-4 py-3 rounded-xl border border-card-border bg-white text-left text-sm font-semibold hover:border-accent hover:bg-accent-light transition">
+            {{ s.name }}
+          </button>
+        </div>
+      </template>
     </div>
 
     <!-- ── Selected store panel ─────────────────────────────────────────────── -->
@@ -469,8 +497,8 @@ function formatLogTime(iso) {
                 <td class="py-2 pr-2 whitespace-nowrap">
                   <span class="font-medium">{{ m.pc_product_name }}</span>
                   <span class="text-text-secondary">
-                    <template v-if="m.pc_variant_size">· {{ m.pc_variant_size }}</template>
-                    <template v-if="m.pc_variant_color">· {{ m.pc_variant_color }}</template>
+                    <template v-if="m.pc_variant_size">· {{ comboLabel(m.pc_variant_size, m.pc_variant_2_size) }}</template>
+                    <template v-if="m.pc_variant_color">· {{ comboLabelByArea(m.pc_variant_color, m.pc_variant_2_color, m.pc_variant_size, m.pc_variant_2_size) }}</template>
                   </span>
                 </td>
                 <td class="py-2 pr-2 text-right whitespace-nowrap">

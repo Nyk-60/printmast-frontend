@@ -3,9 +3,12 @@ export default {
   deleteFailed: 'Delete failed.',
   updateFailed: 'Update failed.',
   downloadFailed: 'Download failed.',
+  loadMappingsFailed: 'Could not load saved mappings. Try again.',
   stores: {
     heading: 'Stores',
     empty: 'No stores assigned yet.',
+    searchPlaceholder: 'Search stores…',
+    noMatches: 'No stores match your search.',
   },
   backToStores: 'Back to stores',
   savedMappings: {

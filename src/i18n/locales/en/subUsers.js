@@ -40,6 +40,7 @@ export default {
   passwordLabelEdit: 'Password (leave blank to keep current)',
   localTimeLabel: 'Local Time',
   localTimeLabelEdit: 'Local Time (applies on the 1st of next month)',
+  localTimeHint: 'Display only — shows this customer their own local time. Invoicing and finance dates always follow the print center\'s own local time, never this setting.',
   balanceSectionHeader: 'Balance',
   negativeBalanceLimitLabel: 'Negative Balance Limit ($)',
   unlimitedLabel: 'Unlimited',

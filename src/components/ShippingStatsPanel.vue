@@ -12,6 +12,7 @@ const props = defineProps({
 
 const loading = ref(false)
 const buckets = ref([])
+const summary = ref(null)
 
 const STAGGER_STEP = 55
 const STAGGER_CAP = 40
@@ -21,8 +22,10 @@ async function load() {
   try {
     const { data } = await shippingApi.stats(props.params)
     buckets.value = data.results ?? []
+    summary.value = data.summary ?? null
   } catch {
     buckets.value = []
+    summary.value = null
   } finally {
     loading.value = false
   }
@@ -41,6 +44,36 @@ function carrierLabel(code) {
 
 <template>
   <div>
+    <!-- PC-only: a real cost-vs-charged sanity gauge, reading Order.label_cost
+         and the BalanceTransaction ledger directly rather than the per-bucket
+         cards' markup-based figures below — see backend ShippingStatsView. -->
+    <div v-if="summary" class="rounded-xl border border-card-border bg-white p-4 mb-4">
+      <div class="grid gap-4" style="grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));">
+        <div>
+          <div class="text-xs text-text-muted">{{ t('shippingStatsPanel.labelsPaid') }}</div>
+          <div class="text-xl font-bold text-text-primary">${{ Number(summary.labels_paid_total).toFixed(2) }}</div>
+        </div>
+        <div>
+          <div class="text-xs text-text-muted">{{ t('shippingStatsPanel.shippingChargedToCustomers') }}</div>
+          <div class="text-xl font-bold text-text-primary">${{ Number(summary.shipping_charged_total).toFixed(2) }}</div>
+        </div>
+        <div>
+          <div class="text-xs text-text-muted">{{ t('shippingStatsPanel.shippingMargin') }}</div>
+          <div class="text-xl font-bold" :class="summary.margin >= 0 ? 'text-emerald-600' : 'text-red-600'">
+            ${{ Number(summary.margin).toFixed(2) }}
+          </div>
+        </div>
+        <div>
+          <div class="text-xs text-text-muted">{{ t('shippingStatsPanel.purchasedLabelOrders') }}</div>
+          <div class="text-xl font-bold text-text-primary">{{ summary.purchased_count }}</div>
+        </div>
+        <div>
+          <div class="text-xs text-text-muted">{{ t('shippingStatsPanel.uploadedLabelOrders') }}</div>
+          <div class="text-xl font-bold text-text-primary">{{ summary.uploaded_count }}</div>
+        </div>
+      </div>
+    </div>
+
     <div v-if="loading" class="text-sm text-text-secondary text-center py-10">{{ t('common.loading') }}</div>
     <div v-else-if="!buckets.length" class="text-sm text-text-secondary text-center py-10">
       {{ t('shippingStatsPanel.noShipmentsInPeriod') }}

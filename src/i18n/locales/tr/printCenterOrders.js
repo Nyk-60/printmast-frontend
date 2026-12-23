@@ -80,7 +80,6 @@ export default {
   rushToShippingTooltip: '{label} kargoya hızlandır',
   pickingNewRateLabel: 'Yeni bir fiyat seçiliyor…',
   copyTrackingTooltip: 'Takip numarasını kopyala',
-  voidedLabel: 'iptal edildi',
   needsNewLabelHeader: 'Yeni etiket gerekiyor',
   cancelOrderButton: 'Siparişi İptal Et',
   buyNewLabelButton: 'Yeni Etiket Satın Al',
